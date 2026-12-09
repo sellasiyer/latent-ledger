@@ -13,11 +13,12 @@
 #include "blake3.h"
 
 #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-#error "nl_tx wire format v2 assumes a little-endian host"
+#error "nl_tx wire format assumes a little-endian host"
 #endif
 
-static const char DOM_SIG[]   = "NLTX-v2-signature";
-static const char DOM_INPUT[] = "NLTX-v2-input";
+static const char DOM_SIG_V2[] = "NLTX-v2-signature";
+static const char DOM_SIG_V3[] = "NLTX-v3-signature";
+static const char DOM_INPUT[]  = "NLTX-v2-input";      /* unchanged in v3: the input commitment format did not change */
 
 void nl_blake3(const void * data, size_t len, uint8_t out[NL_HASH]) {
     blake3_hasher h; blake3_hasher_init(&h);
@@ -96,7 +97,8 @@ static void sig_digest(const nl_tx_hdr_t * hdr, const uint8_t * parents, uint8_t
     nl_tx_hdr_t tmp = *hdr;
     memset(tmp.sig, 0, sizeof tmp.sig);
     blake3_hasher h; blake3_hasher_init(&h);
-    blake3_hasher_update(&h, DOM_SIG, sizeof DOM_SIG);
+    if (hdr->version == 2) blake3_hasher_update(&h, DOM_SIG_V2, sizeof DOM_SIG_V2);
+    else                   blake3_hasher_update(&h, DOM_SIG_V3, sizeof DOM_SIG_V3);
     blake3_hasher_update(&h, &tmp, sizeof tmp);
     if (hdr->n_parents) blake3_hasher_update(&h, parents, (size_t) NL_HASH * hdr->n_parents);
     blake3_hasher_finalize(&h, out, NL_HASH);
@@ -106,26 +108,41 @@ void nl_tx_id(const nl_tx_hdr_t * hdr, uint8_t out[NL_HASH]) {
     nl_blake3(hdr, sizeof *hdr, out);          /* commits to every section via the hashes */
 }
 
-uint8_t * nl_tx_build(nl_tx_hdr_t * hdr, const uint8_t * parents,
-                      const float * transcript, const uint8_t * payload,
-                      const int32_t * input_tokens,
-                      const uint8_t prev_id[NL_HASH], uint64_t seq,
-                      const nl_key_t * key, size_t * out_len) {
+size_t nl_tx_layout(const nl_tx_hdr_t * hdr) {
+    return sizeof *hdr + (size_t) NL_HASH * hdr->n_parents
+         + (size_t) hdr->n_steps * hdr->n_embd * sizeof(float) + (size_t) hdr->payload_len;
+}
+
+int nl_tx_finalize(uint8_t * buf, size_t len, const int32_t * input_tokens,
+                   const uint8_t prev_id[NL_HASH], uint64_t seq, const nl_key_t * key) {
+    nl_tx_hdr_t * hdr = (nl_tx_hdr_t *) buf;
+    if (len != nl_tx_layout(hdr)) return -1;
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
     hdr->magic = NL_TX_MAGIC; hdr->version = NL_TX_VERSION;
     hdr->seq = seq; hdr->ts_ns = (uint64_t) ts.tv_sec * 1000000000ull + (uint64_t) ts.tv_nsec;
     hdr->transcript_len = (uint64_t) hdr->n_steps * hdr->n_embd * sizeof(float);
     memcpy(hdr->agent_id, key->pk, 32);
     if (prev_id) memcpy(hdr->prev_id, prev_id, NL_HASH); else memset(hdr->prev_id, 0, NL_HASH);
+    hdr->backend_desc[NL_BACKEND_DESC - 1] = 0;
+    const uint8_t * parents = buf + sizeof *hdr;
+    const uint8_t * transcript = parents + (size_t) NL_HASH * hdr->n_parents;
+    const uint8_t * payload = transcript + hdr->transcript_len;
     nl_input_commit(input_tokens, hdr->n_input_tokens, parents, hdr->n_parents, hdr->input_commit);
     nl_blake3(transcript, hdr->transcript_len, hdr->transcript_hash);
     nl_blake3(payload, hdr->payload_len, hdr->payload_hash);
-
+    memset(hdr->sig, 0, sizeof hdr->sig);
     uint8_t dg[NL_HASH]; sig_digest(hdr, parents, dg);
     crypto_ed25519_sign(hdr->sig, key->sk, dg, NL_HASH);
+    return 0;
+}
 
-    size_t np = (size_t) NL_HASH * hdr->n_parents;
-    size_t len = sizeof *hdr + np + hdr->transcript_len + hdr->payload_len;
+uint8_t * nl_tx_build(nl_tx_hdr_t * hdr, const uint8_t * parents,
+                      const float * transcript, const uint8_t * payload,
+                      const int32_t * input_tokens,
+                      const uint8_t prev_id[NL_HASH], uint64_t seq,
+                      const nl_key_t * key, size_t * out_len) {
+    hdr->transcript_len = (uint64_t) hdr->n_steps * hdr->n_embd * sizeof(float);
+    size_t len = nl_tx_layout(hdr), np = (size_t) NL_HASH * hdr->n_parents;
     uint8_t * buf = malloc(len);
     if (!buf) return NULL;
     uint8_t * p = buf;
@@ -133,6 +150,8 @@ uint8_t * nl_tx_build(nl_tx_hdr_t * hdr, const uint8_t * parents,
     if (np) { memcpy(p, parents, np); p += np; }
     memcpy(p, transcript, hdr->transcript_len); p += hdr->transcript_len;
     if (hdr->payload_len) memcpy(p, payload, hdr->payload_len);
+    if (nl_tx_finalize(buf, len, input_tokens, prev_id, seq, key)) { free(buf); return NULL; }
+    memcpy(hdr, buf, sizeof *hdr);            /* hand the filled header back, as before */
     *out_len = len;
     return buf;
 }
@@ -143,8 +162,8 @@ int nl_tx_parse(const uint8_t * buf, size_t len, nl_tx_view_t * v, const char **
     memset(v, 0, sizeof *v);
     if (len < sizeof(nl_tx_hdr_t)) { *err = "shorter than a header"; return -1; }
     const nl_tx_hdr_t * h = (const nl_tx_hdr_t *) buf;
-    if (h->magic != NL_TX_MAGIC)     { *err = "bad magic"; return -1; }
-    if (h->version != NL_TX_VERSION) { *err = "unsupported version"; return -1; }
+    if (!((h->magic == NL_TX_MAGIC && h->version == 3) || (h->magic == NL_TX_MAGIC_V2 && h->version == 2)))
+                                     { *err = "bad magic or unsupported version"; return -1; }
     if (h->dtype != NL_DT_F32)       { *err = "unsupported dtype"; return -1; }
     if (h->n_embd == 0 || h->n_embd > (1u << 16) || h->n_steps > (1u << 20)) { *err = "implausible shape"; return -1; }
     if (h->n_parents > 4096)         { *err = "too many parents"; return -1; }
@@ -153,6 +172,11 @@ int nl_tx_parse(const uint8_t * buf, size_t len, nl_tx_view_t * v, const char **
     uint64_t need = sizeof *h + (uint64_t) NL_HASH * h->n_parents + h->transcript_len + h->payload_len;
     if (need != len)                 { *err = "section lengths do not add up to message length"; return -1; }
     if (h->strip0 > h->strip1 || h->strip1 > h->n_input_tokens) { *err = "bad strip span"; return -1; }
+    if (h->version >= 3) {
+        if (memchr(h->backend_desc, 0, NL_BACKEND_DESC) == NULL) { *err = "backend descriptor not terminated"; return -1; }
+        if (h->msg_type == NL_MSG_KVLAT && h->payload_fmt != NL_PAYLOAD_NLKV1) { *err = "kvlat payload must be NLKV v1"; return -1; }
+        if (h->payload_fmt > NL_PAYLOAD_NLKV1) { *err = "unknown payload format"; return -1; }
+    }
     const uint8_t * p = buf + sizeof *h;
     v->hdr = h;
     v->parents = p;                                   p += (size_t) NL_HASH * h->n_parents;
@@ -173,6 +197,37 @@ int nl_tx_verify(const nl_tx_view_t * v, const char ** err) {
     sig_digest(h, v->parents, d);
     if (crypto_ed25519_check(h->sig, h->agent_id, d, NL_HASH) != 0) { *err = "bad signature"; return -1; }
     return 0;
+}
+
+/* ---------------------------------------------------------------- chain */
+
+const char * nl_chain_check(nl_chain_t * c, const nl_tx_hdr_t * h, const uint8_t id[NL_HASH]) {
+    if (c->expect_pk && memcmp(h->agent_id, c->expect_pk, NL_HASH)) return "signed by an unexpected agent";
+    int a = -1;
+    for (int j = 0; j < c->n_ag; j++) if (!memcmp(c->ag[j].agent, h->agent_id, NL_HASH)) { a = j; break; }
+    if (a < 0) {
+        if (c->n_ag == NL_CHAIN_MAX_AGENTS) return "too many agents";
+        if (!c->resync_new) {
+            if (h->seq != 0) return "chain broken: this agent's earlier message(s) are missing or invalid";
+            static const uint8_t z[NL_HASH] = {0};
+            if (memcmp(h->prev_id, z, NL_HASH)) return "first message has a non-zero prev_id";
+        }
+        a = c->n_ag++; memcpy(c->ag[a].agent, h->agent_id, NL_HASH); c->ag[a].resync = 0;
+    } else if (c->ag[a].resync) {
+        if (h->seq < c->ag[a].next_seq) return "replayed message";          /* may only jump forward */
+        c->ag[a].resync = 0;
+    } else {
+        if (h->seq != c->ag[a].next_seq) return "sequence gap or replayed message";
+        if (memcmp(h->prev_id, c->ag[a].last_id, NL_HASH)) return "chain broken: prev_id does not match";
+    }
+    memcpy(c->ag[a].last_id, id, NL_HASH);
+    c->ag[a].next_seq = h->seq + 1;
+    return NULL;
+}
+
+void nl_chain_resync(nl_chain_t * c) {
+    for (int j = 0; j < c->n_ag; j++) c->ag[j].resync = 1;
+    c->resync_new = 1;
 }
 
 /* --------------------------------------------------------------- ledger */

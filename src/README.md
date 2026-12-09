@@ -1,4 +1,8 @@
-# neuralese v1: text vs latent agent handoff, in C
+# latent-ledger source: neuralese harness, signed latent messages, canonical KV, shared-memory transport
+
+Sections, newest first: M5 shared-memory transport, M4 wire format v3 and canonical KV, M3 measurement sweep, M2 signed messages, the drift test, and the original v1 harness below.
+
+## neuralese v1: text vs latent agent handoff, in C
 
 Two agents built on one model through the llama.cpp C API:
 
@@ -69,6 +73,57 @@ Options: `-n`, `--offset`, `--modes single,text,latent,kv`, `--latent-steps`, `-
 - **Prompt fix.** B now gets Qwen's standard math instruction (*reason step by step, put the final answer in \\boxed{}*), and answers are read from the last `\boxed{}`. The old prompt said "The answer is N.", and the 0.5B model copied the letter N, which dragged `single` down to 10%.
 - **`kv` mode.** Uses `llama_state_seq_get_data` / `llama_state_seq_set_data` to move A's KV cache into B. This is the training-free method that actually works in the LatentMAS paper. The vectors-only `latent` mode stays in as the comparison: 0% on the first run is a real result, since without A's context B doesn't know what the vectors mean.
 - `--b-max` now defaults to 512, because step-by-step answers are longer. The CSV has a new `msg_bytes` column with the size of the handoff (text bytes, vector message, or KV blob).
+
+## Milestone 5: zero-copy shared-memory transport (`nl_shm`, `nl_recv`, `nl_ringbench`, `m5_test.sh`)
+
+Agents in separate processes exchange signed latent messages through one memory-mapped file, in `/dev/shm` or on hugetlbfs, in the style of Firedancer's tango layer:
+
+- **mcache:** a ring of 64-byte fragment slots `{seq, offset, size, publish time, message id}`, published lock-free (the producer writes the message and the slot fields, then the slot's `seq` with release ordering).
+- **dcache:** the data region. `nl_send --shm` builds each message *in place* in the ring: the KV payload is converted straight into the slot, then hashed and signed there (`nl_tx_finalize`), then published. Readers hash, verify and import it where it lies. Readers map the data **read-only**.
+- **Flow control:** reliable readers return credits (`fseq`), so the producer never reuses bytes they still hold (backpressure). A reliable reader whose heartbeat is older than `--ring-dead-ms` stops holding the producer back. Best-effort readers never slow the producer; if they are lapped they detect it (seqlock-style `seq_reclaim` check before and after use), discard what was overwritten, count the loss, and resync each sender's chain once.
+- **End of stream:** the producer closes the ring; readers also notice if the producer process died.
+
+| tool | role |
+|---|---|
+| `nl_send ... --shm /dev/shm/ring [--wait-readers N] [--ring-depth 16 --ring-mb 128]` | sender, publishing into the ring (`--ledger` is now optional) |
+| `nl_recv --shm R [--ledger out]` | reader: verifies every message in place (structure, hashes, signature, chain, announced id); `--ledger` archives exactly what was published |
+| `nl_recv --shm R --agent -m model -d data [--split]` | Agent B: verifies, imports the NLKV payload from the ring into its context, answers, grades |
+| `nl_recv ... --best-effort` / `--copy` | never slow the producer / copy each message into private memory before verifying (for an untrusted producer: zero-copy trusts it not to rewrite a published slot) |
+| `nl_ringbench [-n 200] [--no-verify] [--file-dir DIR]` | transport benchmark, no model: ring vs ledger file (tail-read) vs pipe, 3.26 MB signed messages |
+
+```bash
+./m5_test.sh    # benchmark, then sender + archiver + Agent B + slow observer on one ring (30 problems, 200 steps), then a liar
+```
+
+**Test bed results (Dec 9, 2026; 2-vCPU cloud VM; tiny random-weight Qwen2 from `scripts/make_tiny_model.py`).** Mac Pro numbers come from `m5_test.sh`.
+
+| 200 × 3.26 MB messages, hash + sign + verify | p50 latency | throughput |
+|---|---|---|
+| shared-memory ring (zero-copy) | 6.6 ms | **0.84 GB/s** (257 msg/s) |
+| pipe | 9.1 ms | 0.49 GB/s |
+| ledger file on tmpfs, tail-read | 10.9 ms | 0.31 GB/s |
+
+Without verification the ring delivers a message 2.8 ms after it is ready to sign (signing itself is most of that), against 5.7 ms for a pipe and 10.5 ms for a file. Live run, four processes: 12/12 messages verified in place by the archiver about 0.4 ms after publish; Agent B imported every payload from the ring; a reliable reader slowed to 700 ms per message stalled the sender 3.8 s in total and lost nothing; a best-effort reader slowed to 2.5 s was lapped, discarded what was overwritten, and verified everything it kept; a liar sent through the ring passed every reader (valid signature) and failed the audit of the archived ledger; the archived ledger was byte-identical to a ledger written directly by the sender.
+
+## Milestone 4: wire format v3, backend identity and the canonical KV layout (`nl_kv`, `m4_test.sh`)
+
+**Canonical KV (NLKV v1, `nl_kv.h`).** The payload no longer depends on llama.cpp's internal state format. NLKV is a 64-byte header, per-layer widths, cell positions sorted ascending, and for each layer `K[n_cells][n_embd_k]` then `V[n_cells][n_embd_v]` as f16, never transposed. `nl_kv.c` is the only code that knows llama.cpp's layout (pinned commit, checked field by field; anything unexpected is rejected: multiple streams, rotated or quantized caches, cell extensions, trailing bytes). Conversions are byte shuffles, so round trips are bit-exact, and the same KV produces the same canonical bytes whether llama.cpp stored V transposed (flash attention off) or not. Receivers probe their own context's layout and convert NLKV back.
+
+**Per-layer comparison.** `nl_audit` compares NLKV payloads globally and per layer for K and V, writes per-layer errors to `--report` (`lk`/`lv` rows), and can enforce `--kv-layer-tol`. Global errors dilute a single-layer attack by about √(layers): on a 28-layer test model, one layer poisoned by 0.06–0.08% shows 5×10⁻⁴ in that layer and 8–10×10⁻⁵ globally, so it passes the global 10⁻⁴ rule and fails a per-layer 10⁻⁴ rule. The per-layer threshold is off by default until it is calibrated on real cross-backend drift (`m4_test.sh` step 4 does that).
+
+**Backend identity.** Each v3 header commits to `backend_id`, the BLAKE3 of a descriptor of everything that decides the floating-point bits: the exact llama/ggml build (BLAKE3 of every loaded `libllama`/`libggml` file), the devices running the model, the CPU feature set, and the context settings (layers offloaded, threads, context and batch size, V layout). A short readable form goes in `backend_desc`. With `--tier auto` (default), an auditor whose descriptor matches **requires bit-identical replay** (strict exact tier); otherwise the tolerant rules apply. This closes the known gap where it can: a liar who touches a few steps by under 0.5% passes the tolerant rules but fails strict mode on the sender's own backend.
+
+**Wire format v3.** New fields use the reserved space: `payload_fmt`, `backend_id`, `backend_desc`; the signature domain is now version-specific. v2 ledgers from v0.1 still parse, verify and audit. `nl_tx_layout`/`nl_tx_finalize` build and sign a message in a caller's buffer (used by the ring).
+
+```bash
+make test          # 58 unit checks, no model: NLKV conversion, v3 messages, chain, ring across processes
+make test-asan     # the same under AddressSanitizer + UBSan
+./m4_test.sh       # on the Mac Pro: same-backend recognition, calibration, small/one-step/layer liars
+```
+
+**Test bed results (Dec 9, 2026; CPU; tiny random-weight Qwen2, 4 and 28 layers).** Honest messages pass strict exact tier when sender and auditor share a backend, and the auditor correctly reports a different backend when settings differ. A liar tampering 1 of 16 steps by 0.1% **passes** the tolerant rules (`PASS tolerant tier ... 1 steps > 3e-04`) and **fails** strict mode (`FAIL exact tier (same backend): 1/16 steps differ`). KV poisoning restricted to one layer is localized to that layer in the per-layer report. Sub-ulp poisoning (ε below half an f16 step, about 0.05%) does not change the payload at all: the values round back to themselves. The v0.1 ledger verifies and audits unchanged.
+
+**Test model.** `python3 scripts/make_tiny_model.py ~/src/llama.cpp/models/ggml-vocab-qwen2.gguf tiny.gguf [n_layer]` writes a small, deterministic, random-weight Qwen2 GGUF with the real Qwen2 tokenizer, so every tool can be exercised without downloading a model. Its outputs are meaningless; its bits are reproducible.
 
 ## Milestone 3: measurement sweep (`m3_sweep.sh`, `m3_curves.sh`)
 
@@ -165,9 +220,9 @@ The crypto is vendored and unmodified (`vendor/VERSIONS.txt`):
 
 Both were checked against the RFC 8032 and official BLAKE3 test vectors. There is no system crypto dependency and no hand-written crypto.
 
-### Known limits (v0.2)
+### Known limits (as of M2; see M4 and M5 above for what changed)
 
-- **Payload comparison is layout-agnostic.** llama.cpp's KV state blob is internal, so the tolerant tier compares it as f16 words. This works for the default F16 KV cache. latent-ledger v0.3 will define its own KV layout so payloads survive llama.cpp upgrades and can be compared per layer.
+- ~~**Payload comparison is layout-agnostic.**~~ Done in M4: v3 payloads use the canonical NLKV layout, compared globally and per layer.
 - **The auditor needs the inputs.** The ledger carries only the commitment, so the inputs file has to reach the auditor over a trusted path.
 - **No hidden-state commitments (TOPLOC-style) in the message yet.** The drift test showed they don't catch emission lies, which replay does. They'd still allow cheaper spot checks without full replay.
 

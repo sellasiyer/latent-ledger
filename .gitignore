@@ -15,3 +15,8 @@ src/m3_2*/
 *.ledger
 *.inputs
 *.gguf
+src/nl_recv
+src/nl_ringbench
+src/test_nl
+src/m4_*/
+src/m5_*/

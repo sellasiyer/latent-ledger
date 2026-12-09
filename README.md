@@ -19,8 +19,12 @@ Each latent message carries:
 Verification happens at two levels:
 - **`nl_verify`**, transport: hashes, signatures, chain gaps and replays, impersonation. No model needed.
 - **`nl_audit`**, computation: re-executes the sender's model on the committed inputs, checks each emitted vector, and rebuilds the KV payload.
-  - **Exact tier:** bit equality, when the auditor runs on the sender's backend.
-  - **Tolerant tier:** a calibrated tolerance, across backends.
+  - **Exact tier:** bit equality. Since v0.2 each message commits to its sender's backend identity, and an auditor on the same backend *requires* bit equality.
+  - **Tolerant tier:** a calibrated tolerance, across backends, with per-layer KV comparison.
+
+Since v0.2:
+- **Canonical KV layout (NLKV).** Payloads no longer depend on llama.cpp's internal state format, so signed messages survive llama.cpp upgrades and compare layer by layer.
+- **Zero-copy shared-memory transport.** Agents in separate processes exchange messages through a Firedancer-style ring: the sender builds and signs each message in place, readers verify it and import its KV where it lies, with backpressure for reliable readers and loss detection for best-effort ones.
 
 ## Headline results
 
@@ -49,15 +53,25 @@ Requires llama.cpp built with Vulkan at `~/src/llama.cpp`, pinned at commit `279
 ```bash
 cd src
 make data && make
+make test         # 58 unit checks, no model or GPU needed
 ./m2_test.sh      # 14-check attack matrix: honest, in-transit tampering, chain breaks, honest-key liars
 ./m3_sweep.sh     # false-alarm rates and detection curves
+./m4_test.sh      # backend identity, strict same-backend tier, per-layer KV calibration
+./m5_test.sh      # shared-memory ring: benchmark, then sender + archiver + Agent B + observer
 ```
 
 See [`src/README.md`](src/README.md) for every tool and option.
 
+No GPU or model at hand? `src/scripts/make_tiny_model.py` writes a tiny random-weight Qwen2 GGUF with the real tokenizer, and every tool runs on it on the CPU.
+
 ## Status
 
-v0.1 research prototype. Single model family, single machine, modest sample sizes. See the report's limitations section.
+- **v0.1** (report): signed messages, replay audit, measured on the Mac Pro.
+- **v0.2** (this branch of work): wire format v3 with backend identity and strict same-backend audits (M4), canonical per-layer KV layout (M4), zero-copy shared-memory transport (M5). Tested end to end on a CPU test bed; the Mac Pro numbers come from `m4_test.sh` and `m5_test.sh`.
+
+Research prototype. Single model family, single machine, modest sample sizes. See the report's limitations section.
+
+Next: batched agents, a soft-token inspector for content-level review, larger models.
 
 ## Third-party code
 
