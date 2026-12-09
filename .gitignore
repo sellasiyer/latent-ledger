@@ -1,0 +1,17 @@
+src/build/
+src/data/
+src/neuralese
+src/nl_dump
+src/nl_cmp
+src/nl_keygen
+src/nl_send
+src/nl_verify
+src/nl_audit
+src/*.csv
+src/drift_*/
+src/m2_*/
+src/m3_2*/
+*.key
+*.ledger
+*.inputs
+*.gguf
