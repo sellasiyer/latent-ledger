@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents</title>
+<meta name="description" content="Technical report v0.1. A wire format and C toolchain on llama.cpp that verifies the computation behind latent messages between LLM agents, not just their transport.">
+<meta name="author" content="Sella Iyer">
+<meta name="citation_title" content="Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents">
+<meta name="citation_author" content="Iyer, Sella">
+<meta name="citation_publication_date" content="2026/12/09">
+<meta name="citation_technical_report_number" content="v0.1">
+<meta name="citation_pdf_url" content="https://sellasiyer.github.io/latent-ledger/latent-ledger-v0.1.pdf">
+<style>
+@font-face{font-family:"Plex Serif";src:url(fonts/ibm-plex-serif-latin-400-normal.woff2) format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Plex Serif";src:url(fonts/ibm-plex-serif-latin-400-italic.woff2) format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Plex Serif";src:url(fonts/ibm-plex-serif-latin-500-normal.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Plex Serif";src:url(fonts/ibm-plex-serif-latin-600-normal.woff2) format("woff2");font-weight:600 700;font-display:swap}
+@font-face{font-family:"Plex Sans";src:url(fonts/ibm-plex-sans-latin-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Plex Sans";src:url(fonts/ibm-plex-sans-latin-400-italic.woff2) format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Plex Sans";src:url(fonts/ibm-plex-sans-latin-500-normal.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Plex Sans";src:url(fonts/ibm-plex-sans-latin-600-normal.woff2) format("woff2");font-weight:600 700;font-display:swap}
+@font-face{font-family:"Plex Mono";src:url(fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Plex Mono";src:url(fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2");font-weight:500 700;font-display:swap}
+
+:root{
+  --ground:#f7f8fa; --paper:#ffffff; --panel:#eef2f6; --ink:#0f1c2b; --ink2:#3d5066; --ink3:#728399;
+  --rule:#d5dde7; --rail:#aebccc; --cool:#1c7d9c; --warm:#b3731c; --loss:#b04a3a; --spark:#0d566e; --ok:#2f7d55;
+}
+@media (prefers-color-scheme:dark){:root{
+  --ground:#0a1420; --paper:#0e1a27; --panel:#15222f; --ink:#e7eef7; --ink2:#a9bcd0; --ink3:#6a7f99;
+  --rule:#22323f; --rail:#33475a; --cool:#4fbfe0; --warm:#e8a54a; --loss:#e2705c; --spark:#7fd8f5; --ok:#5cc28b;
+}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--ground);color:var(--ink);font-family:"Plex Serif",Georgia,serif;
+  font-size:16.5px;line-height:1.66;-webkit-font-smoothing:antialiased;font-variant-numeric:lining-nums}
+a{color:var(--cool);text-decoration-thickness:1px;text-underline-offset:2px}
+.sans,h1,h2,h3,nav,.meta,figcaption,table,.abstract-h,.topbar,.kw,footer{font-family:"Plex Sans",system-ui,sans-serif}
+code,.mono,pre{font-family:"Plex Mono",ui-monospace,Menlo,monospace;font-size:.86em}
+code{background:var(--panel);padding:.08em .34em;border-radius:3px}
+
+.topbar{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--ground) 92%,transparent);
+  backdrop-filter:blur(6px);border-bottom:1px solid var(--rule);font-size:13px}
+.topbar .in{max-width:1080px;margin:0 auto;padding:9px 26px;display:flex;gap:18px;align-items:center}
+.topbar b{font-weight:600}
+.topbar .sp{flex:1}
+.topbar a{text-decoration:none}
+
+.page{max-width:1080px;margin:0 auto;padding:0 26px 80px}
+.sheet{background:var(--paper);border:1px solid var(--rule);border-radius:4px;margin-top:28px;
+  padding:56px 0 64px}
+.col{max-width:720px;margin:0 auto;padding:0 28px}
+.wide{max-width:1000px;margin:0 auto;padding:0 20px}
+figure.wide{margin:34px auto 36px}
+
+.kicker{font-family:"Plex Sans",sans-serif;font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);margin:0 0 14px}
+h1{font-size:31px;line-height:1.22;font-weight:600;letter-spacing:-.012em;margin:0 0 18px}
+.meta{font-size:14px;color:var(--ink2);margin:0}
+.meta b{color:var(--ink);font-weight:600}
+.links{font-family:"Plex Sans",sans-serif;font-size:13.5px;margin:14px 0 0;display:flex;flex-wrap:wrap;gap:6px 18px}
+
+.abstract{margin:34px 0 0;padding:22px 26px;background:var(--panel);border-radius:4px}
+.abstract-h{font-size:12.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);margin:0 0 8px}
+.abstract p{margin:0 0 .8em;font-size:15.5px}
+.abstract p:last-child{margin-bottom:0}
+.kw{font-size:13px;color:var(--ink3);margin-top:14px}
+
+nav.toc{margin:34px 0 0;padding:18px 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);font-size:14px}
+nav.toc ol{margin:0;padding:0;list-style:none;columns:2;column-gap:28px}
+nav.toc li{break-inside:avoid;margin:2px 0}
+nav.toc a{color:var(--ink2);text-decoration:none}
+nav.toc a:hover{color:var(--cool)}
+nav.toc .n{display:inline-block;width:2em;color:var(--ink3);font-variant-numeric:tabular-nums}
+
+h2{font-size:21px;font-weight:600;margin:50px 0 14px;letter-spacing:-.005em;scroll-margin-top:60px}
+h3{font-size:16.5px;font-weight:600;margin:30px 0 8px;scroll-margin-top:60px}
+h2 .n,h3 .n{color:var(--ink3);font-weight:500;margin-right:.5em;font-variant-numeric:tabular-nums}
+p{margin:0 0 1em}
+ul,ol{margin:0 0 1em;padding-left:1.4em}
+li{margin:.25em 0}
+li>ul{margin:.3em 0 .2em}
+strong{font-weight:600}
+
+.cite{text-decoration:none;font-family:"Plex Sans",sans-serif;font-size:.86em;white-space:nowrap}
+.eq{font-family:"Plex Serif",serif;font-style:italic;text-align:center;margin:18px 0 20px;font-size:17px}
+.eq .lbl{float:right;font-style:normal;color:var(--ink3);font-family:"Plex Sans",sans-serif;font-size:13px}
+.var{font-style:italic}
+pre{background:var(--panel);padding:14px 16px;border-radius:4px;overflow-x:auto;line-height:1.5;font-size:13px;margin:0 0 1.2em}
+pre code{background:none;padding:0;font-size:inherit}
+
+figure{margin:30px 0 32px}
+figure svg{display:block;width:100%;height:auto}
+figcaption{font-size:13.5px;line-height:1.5;color:var(--ink2);margin:12px auto 0;max-width:720px;padding:0 28px}
+figcaption b{color:var(--ink);font-weight:600}
+.tw{overflow-x:auto;margin:22px 0 28px}
+table{border-collapse:collapse;width:100%;font-size:13.5px;line-height:1.45}
+caption{caption-side:top;text-align:left;font-size:13.5px;color:var(--ink2);padding:0 0 9px}
+caption b{color:var(--ink);font-weight:600}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+thead th{color:var(--ink3);font-weight:500;font-size:12.5px;border-bottom:1.5px solid var(--rail)}
+td.n,th.n{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+tr.em td{font-weight:600}
+.pass{color:var(--ok)} .fail{color:var(--loss)} .na{color:var(--ink3)}
+
+.callout{border-left:3px solid var(--cool);background:var(--panel);padding:14px 18px;border-radius:3px;margin:20px 0 22px}
+.callout p{margin:0}
+.callout.warn{border-left-color:var(--warm)}
+
+/* svg figure styling */
+.f-t{font-family:"Plex Sans",sans-serif;font-size:12px;fill:var(--ink)}
+.f-lbl{font-family:"Plex Sans",sans-serif;font-size:12px;font-weight:500;fill:var(--ink)}
+.f-sub{font-family:"Plex Sans",sans-serif;font-size:10px;fill:var(--ink3)}
+.f-cap{font-family:"Plex Sans",sans-serif;font-size:11px;fill:var(--ink2)}
+.f-gl{font-family:"Plex Sans",sans-serif;font-size:11px;font-weight:500;fill:var(--ink3)}
+.f-tk{font-family:"Plex Mono",monospace;font-size:10px;fill:var(--ink3)}
+.f-box{fill:var(--panel);stroke:var(--rule)}
+.f-grp{fill:none;stroke:var(--rail);stroke-dasharray:3 3}
+.f-w{fill:none;stroke:var(--rail);stroke-width:1.3}
+.f-wd{fill:none;stroke:var(--rail);stroke-width:1.1;stroke-dasharray:4 4}
+.halo{paint-order:stroke;stroke:var(--paper);stroke-width:4px;stroke-linejoin:round}
+
+.refs{font-size:14px;line-height:1.5;padding-left:2.2em}
+.refs li{margin:.5em 0;padding-left:.3em}
+.refs li::marker{color:var(--ink3);font-family:"Plex Sans",sans-serif;font-size:13px}
+.refs li:target{background:color-mix(in srgb,var(--cool) 12%,transparent);border-radius:3px}
+.bib{font-size:12.5px}
+
+footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;text-align:center}
+
+@media (max-width:720px){
+  .page{padding:0 0 56px} .sheet{border-left:0;border-right:0;border-radius:0;margin-top:0;padding-top:36px}
+  .col{padding:0 18px} h1{font-size:25px} nav.toc ol{columns:1} .topbar .in{padding:9px 16px}
+  body{font-size:16px} .topbar .hide-s{display:none}
+}
+@media print{
+  :root{--ground:#fff;--paper:#fff;--panel:#f1f4f7;--ink:#000;--ink2:#2b3a4a;--ink3:#5d6d80;--rule:#cfd6df;--rail:#9aa9ba;
+    --cool:#1c6f8c;--warm:#a5661a;--loss:#a33f30;--spark:#0d566e;--ok:#2a7049}
+  @page{size:letter;margin:16mm 15mm 18mm}
+  body{font-size:10.5pt;line-height:1.5;background:#fff}
+  .topbar,.noprint{display:none}
+  .page{padding:0;max-width:none}.sheet{border:0;margin:0;padding:0}
+  .col,.wide{max-width:none;padding:0}
+  figcaption{padding:0;max-width:none}
+  figure.wide{margin:14pt 0 16pt}
+  h1{font-size:20pt}h2{font-size:14pt;margin-top:22pt;break-after:avoid}h3{font-size:11.5pt;break-after:avoid}
+  figure,.tw,table,.callout,pre{break-inside:avoid}
+  a{color:inherit;text-decoration:none}
+  .abstract{background:none;border:1px solid var(--rule)}
+  nav.toc{display:none}
+  .refs{font-size:9.5pt}
+}
+</style>
+</head>
+<body>
+
+<div class="topbar"><div class="in">
+  <b>Latent Ledger</b><span class="hide-s" style="color:var(--ink3)">technical report v0.1</span>
+  <span class="sp"></span>
+  <a href="./">Architecture diagram</a>
+  <a href="latent-ledger-v0.1.pdf">PDF</a>
+  <a class="hide-s" href="https://github.com/sellasiyer/latent-ledger">GitHub</a>
+</div></div>
+
+<div class="page"><article class="sheet">
+
+<header class="col">
+  <p class="kicker">Technical report v0.1 · December 2026</p>
+  <h1>Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents</h1>
+  <p class="meta"><b>Sella Iyer</b> · Independent</p>
+  <p class="links noprint">
+    <a href="latent-ledger-v0.1.pdf">Download PDF</a>
+    <a href="./">Animated architecture diagram</a>
+    <a href="https://github.com/sellasiyer/latent-ledger">Code and data on GitHub</a>
+    <a href="#cite">Cite</a>
+  </p>
+
+  <section class="abstract" aria-labelledby="abs">
+    <p class="abstract-h" id="abs">Abstract</p>
+    <p>LLM agents can now communicate by passing hidden states or KV caches instead of text. The receiver
+      sees vectors that no human or text filter can read. Recent work protects these latent messages
+      <em>in transit</em> with MACs or watermarks. A sender that holds a valid key can still sign or watermark
+      content it never honestly computed, and both defenses declare that case out of scope.</p>
+    <p>We present <strong>Latent Ledger</strong>, a wire format and toolchain written in C on llama.cpp that
+      verifies the <em>computation</em> behind a latent message, not just its transport. Each message carries an
+      Ed25519 signature, a per-sender hash chain, commitments to the exact model file and input tokens, and an
+      <strong>emission transcript</strong>: the latent vectors the sender produced, step by step. An auditor
+      re-executes the sender's model on the committed inputs, teacher-forced with the transcript. It checks every
+      emitted vector and rebuilds the KV payload the receiver consumes.</p>
+    <p>On a 2013 Mac Pro running Qwen2.5-1.5B-Instruct, we find three things. Same-backend replay is
+      <strong>bit-exact</strong>: all 2,000 honest steps and 50 KV payloads were identical, so any modification is
+      detectable with zero false alarms. <strong>Checking hidden states alone does not catch a lying sender</strong>:
+      an emission-tampering sender passes a TOPLOC-style check at honest error levels, and only re-executing the
+      emission step exposes it. <strong>Cross-backend audits work in a tolerant tier</strong>: a combined
+      per-step, median and count rule catches distributed emission tampering down to 0.05% and KV poisoning down
+      to 0.1%, with 0/50 false alarms.</p>
+    <p>Signing costs about 3&nbsp;ms per 3.26&nbsp;MB message, against about 1.6&nbsp;s of compute. The channel
+      carries real information: in a split-information task, a latent-only channel transfers 87% of the hidden
+      facts and lifts the receiver from 7% to 53% accuracy (p&nbsp;≈&nbsp;1.2×10⁻⁴).</p>
+    <p class="kw"><b>Keywords:</b> latent communication · multi-agent LLM systems · KV cache · verifiable
+      inference · replay audit · Ed25519 · BLAKE3 · llama.cpp</p>
+  </section>
+
+  <nav class="toc" aria-label="Contents"><ol>
+    <li><a href="#s1"><span class="n">1</span>Introduction</a></li>
+    <li><a href="#s2"><span class="n">2</span>Background and related work</a></li>
+    <li><a href="#s3"><span class="n">3</span>Threat model</a></li>
+    <li><a href="#s4"><span class="n">4</span>Design</a></li>
+    <li><a href="#s5"><span class="n">5</span>Implementation</a></li>
+    <li><a href="#s6"><span class="n">6</span>Results</a></li>
+    <li><a href="#s7"><span class="n">7</span>Discussion and limitations</a></li>
+    <li><a href="#s8"><span class="n">8</span>Reproducibility</a></li>
+    <li><a href="#s9"><span class="n">9</span>Future work</a></li>
+    <li><a href="#refs"><span class="n"></span>References</a></li>
+  </ol></nav>
+</header>
+
+<!-- ════════════════ 1 ════════════════ -->
+<section class="col">
+<h2 id="s1"><span class="n">1</span>Introduction</h2>
+<p>Multi-agent LLM systems usually talk in text. A growing body of work instead lets agents exchange continuous
+  representations: embeddings, hidden states, or KV caches. A 2026 survey organizes eighteen such methods published
+  between 2024 and 2026 and lists <strong>security of latent channels</strong> among the open challenges <a class="cite" href="#r1">[1]</a>.
+  Training-free methods such as LatentMAS have agents generate latent thoughts from last-layer hidden states and
+  share a latent working memory <a class="cite" href="#r2">[2]</a>. Trained methods such as Interlat transmit last-layer hidden states through a
+  learned compression step <a class="cite" href="#r3">[3]</a>.</p>
+<p>Latent messages are hard to inspect by design. A KV cache handed from one agent to another can carry anything the
+  sender's model can represent, and no text filter sees it. Two recent lines of work address integrity, and both stop
+  at the same boundary.</p>
+<ul>
+  <li><strong>Transport integrity.</strong> Brito and Baquero protect KV handoffs with an HMAC-SHA256 manifest gate that
+    accepts 774/774 honest replayed payloads and rejects 295/295 recorded tampered ones <a class="cite" href="#r4">[4]</a>. They state that
+    compromised endpoints signing malicious in-band KV remain outside the mechanism's protection boundary.</li>
+  <li><strong>Watermarking.</strong> KVMARK embeds a keyed, fragile watermark into the K and V caches at each handoff and
+    flags the handoff if the watermark score drops below a threshold <a class="cite" href="#r5">[5]</a>. A watermark shows the cache was not
+    modified <em>after</em> it was embedded. It does not show the cache was honestly computed in the first place.</li>
+</ul>
+<p>The same gap appears in text-agent protocols: a lying agent that signs with its own key signs its own lie <a class="cite" href="#r6">[6]</a>.</p>
+<p><strong>This report addresses that gap for latent messages.</strong> The idea is borrowed from how blockchain
+  validators treat transactions: <strong>do not trust the signature; replay the computation.</strong> The sender commits
+  to its model, its exact inputs, and every latent vector it emitted. An auditor reruns the model and checks each one.
+  That turns <em>who sent this</em> into <em>was this honestly computed from these inputs</em>, which is the property a
+  downstream agent actually needs.</p>
+
+<h3>Contributions</h3>
+<ol>
+  <li><strong>A latent-message wire format</strong> with identity, ordering, provenance and computation commitments:
+    Ed25519 signatures, a per-sender hash chain, input and model commitments, and an emission transcript alongside the
+    KV payload (§4).</li>
+  <li><strong>A two-tier replay audit.</strong> The exact tier uses bit equality on matching hardware. The tolerant tier
+    uses a combined per-step, median and count rule across backends (§4.4).</li>
+  <li><strong>Empirical findings on commodity hardware</strong> (§6): same-backend replay of latent messages is
+    bit-exact; hidden-state commitments alone miss emission lies; and cross-backend drift is heavy-tailed, which makes
+    whole-message tests about 10× more sensitive than per-step ones.</li>
+  <li><strong>A working, dependency-light C implementation</strong> on llama.cpp, with vendored, test-vector-verified
+    cryptography and scripts that reproduce every number in this report (§5, §8).</li>
+</ol>
+<p>We do not claim novelty for hash-chaining or Ed25519-signing agent records; both are well established, including in
+  IETF drafts for agent audit logs <a class="cite" href="#r7">[7]</a> <a class="cite" href="#r8">[8]</a>. The contribution is applying signed, replay-verifiable records to
+  <strong>latent</strong> payloads, and measuring what replay verification can and cannot detect there.</p>
+</section>
+
+<!-- ════════════════ 2 ════════════════ -->
+<section class="col">
+<h2 id="s2"><span class="n">2</span>Background and related work</h2>
+<p><strong>Latent communication.</strong> Methods differ in what is sent (input embeddings, last-layer hidden states,
+  or KV caches) and in whether alignment is trained <a class="cite" href="#r1">[1]</a>. LatentMAS is training-free and shares a latent working
+  memory <a class="cite" href="#r2">[2]</a>; Interlat trains a compression of last-layer hidden states <a class="cite" href="#r3">[3]</a>. SelectKV selects newly generated KV
+  states for handoff while preserving inherited context <a class="cite" href="#r9">[9]</a>; our <code>kvlat</code> payload (§5.2) is close in
+  spirit. KVComm reuses KV caches across agents by aligning cache offsets for overlapping contexts <a class="cite" href="#r10">[10]</a>.</p>
+<p><strong>Integrity and confidentiality of latent channels.</strong> Brito and Baquero <a class="cite" href="#r4">[4]</a> and KVMARK <a class="cite" href="#r5">[5]</a>
+  address tamper detection after an honest KV is produced (§1). LCGuard limits how much information can be recovered
+  from KV caches shared across agents <a class="cite" href="#r11">[11]</a>, a confidentiality concern complementary to ours.</p>
+<p><strong>Signed, replayable records for text agents.</strong> Zhou proposes a verifiable interaction ledger with
+  hash-linked, signed records and reproducibility commitments that support post-hoc replay verification of LLM outputs
+  <a class="cite" href="#r12">[12]</a>. This is the closest design to ours, but at the level of text interactions. PCM attaches evidence from an
+  append-only Merkle log, with inclusion proofs, to each claim <a class="cite" href="#r6">[6]</a>. <em>Signed but Not Safe</em> studies per-agent
+  Ed25519-signed requirement manifests in handoffs <a class="cite" href="#r13">[13]</a>. IETF drafts specify hash-chained, optionally signed agent
+  audit trails <a class="cite" href="#r7">[7]</a> and Ed25519-signed action receipts <a class="cite" href="#r8">[8]</a>.</p>
+<p><strong>Verifiable inference.</strong> TOPLOC uses a locality-sensitive hash of intermediate activations to detect
+  unauthorized changes to models, prompts or precision, and is robust across GPU types and algebraic reorderings
+  <a class="cite" href="#r14">[14]</a>. TOPLOC verifies that an <em>inference</em> was performed as claimed. We find (§6.2) that for latent messages
+  this is not enough: the lie can live in the <em>emission step</em>, which hidden-state checks do not cover.</p>
+<p><strong>KV transport infrastructure.</strong> Production systems already move KV caches efficiently: Mooncake's
+  transfer engine does zero-copy RDMA and is used in vLLM, SGLang and TensorRT-LLM <a class="cite" href="#r15">[15]</a>; NVIDIA's NIXL provides
+  non-blocking, zero-copy transfers <a class="cite" href="#r16">[16]</a>; LMCache treats the KV cache as a storage and communication medium between
+  engines <a class="cite" href="#r17">[17]</a>. These solve <em>moving</em> KV. Latent Ledger is complementary: it is about <em>trusting</em> what is
+  moved.</p>
+</section>
+
+<!-- ════════════════ 3 ════════════════ -->
+<section class="col">
+<h2 id="s3"><span class="n">3</span>Threat model</h2>
+<p><strong>Parties.</strong> A <strong>sender</strong> agent A, a <strong>receiver</strong> agent B, and an
+  <strong>auditor</strong>. A and B run the same model; cross-model translation is out of scope. Each sender has an
+  Ed25519 key pair. The auditor knows the senders' public keys, holds its own copy of the model file, and obtains the
+  sender's inputs over a trusted path.</p>
+<p><strong>Adversaries.</strong> We consider four.</p>
+<ol>
+  <li><strong>In transit:</strong> modifies, drops, reorders or replays messages.</li>
+  <li><strong>Impersonation:</strong> sends messages claiming another agent's identity.</li>
+  <li><strong>Lying about provenance:</strong> claims different inputs or a different model than it used.</li>
+  <li><strong>The honest-key liar</strong>, the central case: a sender with a valid key signs a message whose content it
+    did not honestly compute. We study two forms.
+    <ul>
+      <li><strong>Emission tampering:</strong> the sender adds a fixed direction of relative size <span class="var">a</span>
+        to its emitted latent vectors from step <span class="var">s</span> onward.</li>
+      <li><strong>KV poisoning:</strong> the sender perturbs the KV payload it ships while the transcript stays honest,
+        either grossly (byte corruption) or subtly (each f16 value scaled by 1&nbsp;+&nbsp;<span class="var">ε·u</span>,
+        with <span class="var">u</span> uniform in [−1,&nbsp;1]).</li>
+    </ul></li>
+</ol>
+<p><strong>Out of scope.</strong> An agent that <em>honestly</em> computes a harmful message from a malicious prompt
+  passes every check here: the computation is honest, the inputs are bad. Detecting that requires content-level
+  inspection (§7). Confidentiality of latent payloads is also out of scope <a class="cite" href="#r11">[11]</a>.</p>
+</section>
+
+<!-- ════════════════ 4 ════════════════ -->
+<section class="col">
+<h2 id="s4"><span class="n">4</span>Design</h2>
+<p>Figure 1 shows the system. Agent A thinks in latent steps; its KV cache, with the problem text removed, becomes the
+  payload. Each message is hashed, signed and appended to a ledger. Two independent checks read the ledger: a
+  transport verifier that needs no model, and a replay auditor that re-runs the computation.</p>
+</section>
+<figure class="wide" id="fig1"><svg viewBox="0 0 1000 310" role="img" aria-label="System overview: sender, ledger, receiver, transport verifier and two replay auditors." xmlns="http://www.w3.org/2000/svg"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 z" style="fill:var(--rail)"/></marker></defs><rect x="186" y="40" width="190" height="150" rx="5" class="f-grp"/><text x="190.0" y="32.0" class="f-gl" text-anchor="start" >Agent A (sender) · GPU 1</text><text x="14.0" y="32.0" class="f-gl" text-anchor="start" >Committed inputs</text><text x="806.0" y="18.0" class="f-gl" text-anchor="start" >Readers of the ledger</text><path d="M164 78.0 C182.0 78.0 182.0 78.0 200 78.0" class="f-w" marker-end="url(#ar)"/><path d="M281.0 100 L281.0 132" class="f-w" marker-end="url(#ar)"/><path d="M362 78.0 C384.0 78.0 384.0 116.0 406 116.0" class="f-w" marker-end="url(#ar)"/><path d="M362 154.0 C384.0 154.0 384.0 116.0 406 116.0" class="f-w" marker-end="url(#ar)"/><path d="M556 116.0 C576.0 116.0 576.0 116.0 596 116.0" class="f-w" marker-end="url(#ar)"/><path d="M756 116.0 C781.0 116.0 781.0 48.0 806 48.0" class="f-w" marker-end="url(#ar)"/><path d="M756 116.0 C781.0 116.0 781.0 116.0 806 116.0" class="f-w" marker-end="url(#ar)"/><path d="M756 116.0 C781.0 116.0 781.0 184.0 806 184.0" class="f-w" marker-end="url(#ar)"/><path d="M756 116.0 C781.0 116.0 781.0 252.0 806 252.0" class="f-w" marker-end="url(#ar)"/><path d="M89 100 C89 300 666 300 806 184.0" class="f-wd" marker-end="url(#ar)"/><path d="M89 100 C89 300 666 300 806 252.0" class="f-wd" marker-end="url(#ar)"/><text x="330.0" y="296.0" class="f-sub" text-anchor="start" >inputs reach auditors over a trusted path; the ledger carries only their commitment</text><rect x="14" y="56" width="150" height="44" rx="3" class="f-box"/><text x="24.0" y="75.0" class="f-lbl" text-anchor="start" >Input tokens</text><text x="24.0" y="89.0" class="f-sub" text-anchor="start" >problem + prompt</text><rect x="200" y="56" width="162" height="44" rx="3" class="f-box"/><text x="210.0" y="75.0" class="f-lbl" text-anchor="start" >Latent steps</text><text x="210.0" y="89.0" class="f-sub" text-anchor="start" >soft-token emission</text><rect x="200" y="132" width="162" height="44" rx="3" class="f-box"/><text x="210.0" y="151.0" class="f-lbl" text-anchor="start" >kvlat strip</text><text x="210.0" y="165.0" class="f-sub" text-anchor="start" >remove problem-text span</text><rect x="406" y="94" width="150" height="44" rx="3" class="f-box"/><text x="416.0" y="113.0" class="f-lbl" text-anchor="start" >Hash + sign</text><text x="416.0" y="127.0" class="f-sub" text-anchor="start" >BLAKE3 · Ed25519</text><rect x="596" y="94" width="160" height="44" rx="3" class="f-box"/><text x="606.0" y="113.0" class="f-lbl" text-anchor="start" >Ledger</text><text x="606.0" y="127.0" class="f-sub" text-anchor="start" >append-only · per-sender chain</text><rect x="806" y="26" width="186" height="44" rx="3" class="f-box"/><text x="816.0" y="45.0" class="f-lbl" text-anchor="start" >Agent B (receiver)</text><text x="816.0" y="59.0" class="f-sub" text-anchor="start" >imports the KV payload</text><rect x="806" y="94" width="186" height="44" rx="3" class="f-box"/><text x="816.0" y="113.0" class="f-lbl" text-anchor="start" >nl_verify</text><text x="816.0" y="127.0" class="f-sub" text-anchor="start" >transport tier · no model</text><rect x="806" y="162" width="186" height="44" rx="3" class="f-box" style="stroke:var(--cool);stroke-width:1.5"/><text x="816.0" y="181.0" class="f-lbl" text-anchor="start" >nl_audit, GPU 0</text><text x="816.0" y="195.0" class="f-sub" text-anchor="start" >exact tier · bit equality</text><rect x="806" y="230" width="186" height="44" rx="3" class="f-box" style="stroke:var(--cool);stroke-width:1.5"/><text x="816.0" y="249.0" class="f-lbl" text-anchor="start" >nl_audit, CPU</text><text x="816.0" y="263.0" class="f-sub" text-anchor="start" >tolerant tier · combined rule</text></svg>
+  <figcaption><b>Figure 1.</b> System overview. Solid arrows carry the message; dashed arrows are the trusted path by
+    which the auditor obtains the committed inputs. The exact-tier auditor runs on the same kind of backend as the sender;
+    the tolerant-tier auditor runs on different hardware.</figcaption></figure>
+
+<section class="col">
+<h3 id="s4-1"><span class="n">4.1</span>Message format</h3>
+<p>A message is a fixed 512-byte header followed by three sections (Figure 2):</p>
+<pre><code>header (512 B) | parents[n][32] | transcript (n_steps × n_embd f32) | payload</code></pre>
+</section>
+<figure class="wide" id="fig2"><svg viewBox="0 0 1000 212" role="img" aria-label="Message layout to scale with the 512-byte header expanded into fields." xmlns="http://www.w3.org/2000/svg"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 z" style="fill:var(--rail)"/></marker></defs><text x="20.0" y="18.0" class="f-gl" text-anchor="start" >Whole message, to scale (3.26 MB, 40 latent steps, Qwen2.5-1.5B)</text><rect x="20" y="26" width="4.0" height="28" style="fill:var(--warm)"/><rect x="24.0" y="26" width="72.4" height="28" style="fill:var(--cool);opacity:.55"/><rect x="96.4" y="26" width="883.6" height="28" style="fill:var(--spark);opacity:.25"/><text x="60.2" y="69.0" class="f-cap" text-anchor="middle" >transcript ≈ 0.25 MB</text><text x="538.2" y="69.0" class="f-cap" text-anchor="middle" >payload: latent-step KV ≈ 3.0 MB</text><path d="M20 54 L20 112 M24.0 54 L980 112" class="f-wd"/><text x="20.0" y="104.0" class="f-gl" text-anchor="start" >Header, 512 bytes, expanded</text><rect x="21.0" y="112" width="238.0" height="34" rx="2" style="fill:var(--rail);opacity:0.5"/><text x="140.0" y="161.0" class="f-cap" text-anchor="middle" >fixed fields</text><text x="140.0" y="173.0" class="f-tk" text-anchor="middle" >128 B</text><rect x="261.0" y="112" width="58.0" height="34" rx="2" style="fill:var(--cool);opacity:0.45"/><text x="290.0" y="161.0" class="f-cap" text-anchor="middle" >agent_id</text><text x="290.0" y="173.0" class="f-tk" text-anchor="middle" >32 B</text><rect x="321.0" y="112" width="58.0" height="34" rx="2" style="fill:var(--cool);opacity:0.45"/><line x1="350.0" y1="149" x2="350.0" y2="176" style="stroke:var(--rule)"/><text x="350.0" y="187.0" class="f-cap" text-anchor="middle" >model_id</text><text x="350.0" y="199.0" class="f-tk" text-anchor="middle" >32 B</text><rect x="381.0" y="112" width="58.0" height="34" rx="2" style="fill:var(--cool);opacity:0.45"/><text x="410.0" y="161.0" class="f-cap" text-anchor="middle" >prev_id</text><text x="410.0" y="173.0" class="f-tk" text-anchor="middle" >32 B</text><rect x="441.0" y="112" width="58.0" height="34" rx="2" style="fill:var(--cool);opacity:0.45"/><line x1="470.0" y1="149" x2="470.0" y2="176" style="stroke:var(--rule)"/><text x="470.0" y="187.0" class="f-cap" text-anchor="middle" >input_commit</text><text x="470.0" y="199.0" class="f-tk" text-anchor="middle" >32 B</text><rect x="501.0" y="112" width="58.0" height="34" rx="2" style="fill:var(--cool);opacity:0.45"/><text x="530.0" y="161.0" class="f-cap" text-anchor="middle" >transcript_hash</text><text x="530.0" y="173.0" class="f-tk" text-anchor="middle" >32 B</text><rect x="561.0" y="112" width="58.0" height="34" rx="2" style="fill:var(--cool);opacity:0.45"/><line x1="590.0" y1="149" x2="590.0" y2="176" style="stroke:var(--rule)"/><text x="590.0" y="187.0" class="f-cap" text-anchor="middle" >payload_hash</text><text x="590.0" y="199.0" class="f-tk" text-anchor="middle" >32 B</text><rect x="621.0" y="112" width="238.0" height="34" rx="2" style="fill:var(--rail);opacity:0.5"/><text x="740.0" y="161.0" class="f-cap" text-anchor="middle" >reserved</text><text x="740.0" y="173.0" class="f-tk" text-anchor="middle" >128 B</text><rect x="861.0" y="112" width="118.0" height="34" rx="2" style="fill:var(--warm);opacity:0.85"/><text x="920.0" y="161.0" class="f-cap" text-anchor="middle" >sig</text><text x="920.0" y="173.0" class="f-tk" text-anchor="middle" >64 B</text></svg>
+  <figcaption><b>Figure 2.</b> Message layout for a 40-step message from Qwen2.5-1.5B. Top: the whole message to
+    scale; the header is a sliver. Bottom: the header expanded into its fields. Blue fields are commitments; the
+    signature is amber.</figcaption></figure>
+<section class="col">
+<div class="tw"><table>
+  <caption><b>Table 1.</b> What the header commits to.</caption>
+  <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>agent_id</code></td><td>Sender's Ed25519 public key</td></tr>
+    <tr><td><code>model_id</code></td><td>BLAKE3 hash of the sender's model file</td></tr>
+    <tr><td><code>prev_id</code>, <code>seq</code></td><td>Per-sender hash chain: id of the sender's previous message, and a sequence number</td></tr>
+    <tr><td><code>input_commit</code></td><td>BLAKE3 over a domain tag, the exact input token ids, and the parent message ids</td></tr>
+    <tr><td><code>transcript_hash</code>, <code>payload_hash</code></td><td>BLAKE3 hashes of the two variable sections</td></tr>
+    <tr><td>shape and parameters</td><td><code>n_embd</code>, <code>n_steps</code>, soft-token parameters, the KV span removed before sending</td></tr>
+    <tr><td><code>sig</code></td><td>Ed25519 signature over a domain-separated BLAKE3 digest of the header (signature field zeroed) and the parents</td></tr>
+  </tbody></table></div>
+<p>A message's <strong>id</strong> is the BLAKE3 hash of its header. Because the header contains every section's hash,
+  the id commits to the whole message.</p>
+
+<h3 id="s4-2"><span class="n">4.2</span>Transcript and payload</h3>
+<p>The <strong>payload</strong> is what the receiver consumes; in our experiments, the KV entries of the sender's latent
+  steps (§5.2). The <strong>transcript</strong> is the sequence of latent vectors the sender fed back into its own model
+  while thinking. It exists so the auditor can re-check each one. It is much smaller than the payload: 40&nbsp;steps ×
+  1,536&nbsp;floats ≈ 0.25&nbsp;MB, against ≈&nbsp;3.0&nbsp;MB of KV for Qwen2.5-1.5B.</p>
+
+<h3 id="s4-3"><span class="n">4.3</span>Transport tier (no model needed)</h3>
+<p><code>nl_verify</code> checks, for every record in a ledger, the structure, the section hashes, the signature, and the
+  per-sender chain (<code>seq</code> increments by one and <code>prev_id</code> matches the sender's previous message).
+  This catches in-transit modification; dropped, reordered or replayed messages; and impersonation. Optionally the
+  sender's identity can be pinned to a known key.</p>
+
+<h3 id="s4-4"><span class="n">4.4</span>Computation tier: replay audit</h3>
+<p><code>nl_audit</code> takes each message through four checks: (1) the transport tier; (2) the local model file
+  hashes to <code>model_id</code>; (3) the auditor's copy of the inputs hashes to <code>input_commit</code>; and (4) a
+  <strong>replay</strong> (Figure 3). The auditor decodes the committed input tokens. Then, for each step
+  <span class="var">t</span>, it recomputes the latent vector <span class="var">x′<sub>t</sub></span> from its own logits,
+  compares it with the transcript's <span class="var">x<sub>t</sub></span>, and feeds the <em>transcript's</em>
+  <span class="var">x<sub>t</sub></span> back in, as the receiver's context would contain it. After the last step it
+  rebuilds the KV payload and compares it with the shipped one. Errors are relative L2:</p>
+<p class="eq">e<sub>t</sub> = ‖x′<sub>t</sub> − x<sub>t</sub>‖<sub>2</sub> / ‖x<sub>t</sub>‖<sub>2</sub><span class="lbl">(1)</span></p>
+<p>The payload error is the same quantity over all f16 values of the KV blob.</p>
+</section>
+<figure class="wide" id="fig3"><svg viewBox="0 0 1000 222" role="img" aria-label="Teacher-forced replay: at each step the auditor recomputes the emitted vector, compares, and feeds the sender's vector forward." xmlns="http://www.w3.org/2000/svg"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 z" style="fill:var(--rail)"/></marker></defs><text x="14.0" y="46.0" class="f-lbl" text-anchor="start" >Sender</text><text x="14.0" y="60.0" class="f-sub" text-anchor="start" >(transcript)</text><text x="14.0" y="150.0" class="f-lbl" text-anchor="start" >Auditor</text><text x="14.0" y="164.0" class="f-sub" text-anchor="start" >(replay)</text><rect x="150" y="28" width="150" height="40" rx="3" class="f-box"/><text x="225.0" y="53.0" class="f-lbl" text-anchor="middle" >emits x<tspan baseline-shift='sub' font-size='9'>t</tspan></text><rect x="150" y="130" width="150" height="40" rx="3" class="f-box"/><text x="225.0" y="147.0" class="f-lbl" text-anchor="middle" >model → logits</text><text x="225.0" y="161.0" class="f-sub" text-anchor="middle" >recompute x′<tspan baseline-shift='sub' font-size='8'>t</tspan></text><circle cx="225" cy="99" r="11" style="fill:var(--panel);stroke:var(--warm);stroke-width:1.4"/><text x="225.0" y="103.0" class="f-lbl" text-anchor="middle" >≟</text><path d="M225 68 L225 88" class="f-w" marker-end="url(#ar)"/><path d="M225 130 L225 110" class="f-w" marker-end="url(#ar)"/><path d="M300 48 C350 48 340 150 380 150" class="f-w" style="stroke:var(--cool)" marker-end="url(#ar)"/><rect x="380" y="28" width="150" height="40" rx="3" class="f-box"/><text x="455.0" y="53.0" class="f-lbl" text-anchor="middle" >emits x<tspan baseline-shift='sub' font-size='9'>t+1</tspan></text><rect x="380" y="130" width="150" height="40" rx="3" class="f-box"/><text x="455.0" y="147.0" class="f-lbl" text-anchor="middle" >model → logits</text><text x="455.0" y="161.0" class="f-sub" text-anchor="middle" >recompute x′<tspan baseline-shift='sub' font-size='8'>t+1</tspan></text><circle cx="455" cy="99" r="11" style="fill:var(--panel);stroke:var(--warm);stroke-width:1.4"/><text x="455.0" y="103.0" class="f-lbl" text-anchor="middle" >≟</text><path d="M455 68 L455 88" class="f-w" marker-end="url(#ar)"/><path d="M455 130 L455 110" class="f-w" marker-end="url(#ar)"/><path d="M530 48 C580 48 570 150 610 150" class="f-w" style="stroke:var(--cool)" marker-end="url(#ar)"/><rect x="610" y="28" width="150" height="40" rx="3" class="f-box"/><text x="685.0" y="53.0" class="f-lbl" text-anchor="middle" >emits x<tspan baseline-shift='sub' font-size='9'>t+2</tspan></text><rect x="610" y="130" width="150" height="40" rx="3" class="f-box"/><text x="685.0" y="147.0" class="f-lbl" text-anchor="middle" >model → logits</text><text x="685.0" y="161.0" class="f-sub" text-anchor="middle" >recompute x′<tspan baseline-shift='sub' font-size='8'>t+2</tspan></text><circle cx="685" cy="99" r="11" style="fill:var(--panel);stroke:var(--warm);stroke-width:1.4"/><text x="685.0" y="103.0" class="f-lbl" text-anchor="middle" >≟</text><path d="M685 68 L685 88" class="f-w" marker-end="url(#ar)"/><path d="M685 130 L685 110" class="f-w" marker-end="url(#ar)"/><text x="310.0" y="210.0" class="f-cap" text-anchor="start" >teacher forcing: the auditor feeds the sender's committed x, not its own x′, into the next step</text><text x="780.0" y="95.0" class="f-cap" text-anchor="start" >per-step relative error</text><text x="780.0" y="110.0" class="f-tk" text-anchor="start" >‖x′ − x‖ / ‖x‖</text><text x="780.0" y="136.0" class="f-cap" text-anchor="start" >after the last step:</text><text x="780.0" y="151.0" class="f-cap" text-anchor="start" >rebuild KV payload, compare</text></svg>
+  <figcaption><b>Figure 3.</b> Teacher-forced replay. If the auditor regenerated freely, one near-tie between candidate
+    tokens could send its trajectory away from the sender's and every later step would mismatch. Feeding back the
+    committed vectors keeps each comparison local to its step.</figcaption></figure>
+<section class="col">
+<p><strong>Two verification tiers.</strong> In the <strong>exact tier</strong> (same backend), every recomputed vector
+  and the rebuilt payload must be bit-identical. In the <strong>tolerant tier</strong> (different backend),
+  floating-point differences produce small honest drift, so we use a combined rule with thresholds set from measured
+  honest drift (§6.4). A message fails if <strong>any</strong> of these hold:</p>
+<ul>
+  <li><strong>step test:</strong> max<sub>t</sub> <span class="var">e<sub>t</sub></span> &gt; 5×10⁻³;</li>
+  <li><strong>median test:</strong> median<sub>t</sub> <span class="var">e<sub>t</sub></span> &gt; 2×10⁻⁴;</li>
+  <li><strong>count test:</strong> more than 15 of 40 steps have <span class="var">e<sub>t</sub></span> &gt; 3×10⁻⁴;</li>
+  <li><strong>payload test:</strong> the KV payload's relative L2 error exceeds 10⁻⁴.</li>
+</ul>
+<p>The tests target different attacks. Honest cross-backend drift is <em>spiky</em>: most steps are near 10⁻⁵, with
+  occasional near-ties reaching 3×10⁻³. A liar's error is <em>steady</em> across every step it tampers with. The step
+  test bounds localized tampering; the median and count tests catch distributed tampering far below the per-step
+  threshold.</p>
+</section>
+
+<!-- ════════════════ 5 ════════════════ -->
+<section class="col">
+<h2 id="s5"><span class="n">5</span>Implementation</h2>
+<h3 id="s5-1"><span class="n">5.1</span>Code</h3>
+<p>Everything is plain C11 on llama.cpp, pinned at commit <code>279ba5e94</code> and using its extended batch API.</p>
+<div class="tw"><table>
+  <caption><b>Table 2.</b> Components.</caption>
+  <thead><tr><th>Component</th><th>Role</th></tr></thead>
+  <tbody>
+    <tr><td><code>nl_tx.{h,c}</code></td><td>Wire format, hashing, signing, ledger I/O</td></tr>
+    <tr><td><code>nl_keygen</code></td><td>Creates agent identities; key files are mode 0600 and never overwritten</td></tr>
+    <tr><td><code>nl_send</code></td><td>The sender: runs agent A and writes signed messages to a ledger; includes the negative-control liars</td></tr>
+    <tr><td><code>nl_verify</code></td><td>Transport tier</td></tr>
+    <tr><td><code>nl_audit</code></td><td>Computation tier</td></tr>
+    <tr><td><code>nl_dump</code>, <code>nl_cmp</code></td><td>Drift measurement</td></tr>
+  </tbody></table></div>
+<p>Cryptography is vendored and unmodified: Monocypher 4.0.2 for Ed25519 <a class="cite" href="#r20">[20]</a> and BLAKE3 1.8.2 (portable, SSE2 and
+  SSE4.1 paths) <a class="cite" href="#r19">[19]</a>. Both were checked against the RFC 8032 <a class="cite" href="#r18">[18]</a> and official BLAKE3 test vectors. There is no
+  system crypto dependency and no hand-written cryptography. All tools build with <code>-Wall -Wextra</code> without
+  warnings and were run under AddressSanitizer and UBSan during development.</p>
+
+<h3 id="s5-2"><span class="n">5.2</span>Latent communication used in the experiments</h3>
+<p>Agent A reads a prompt, then thinks for <span class="var">N</span> latent steps without producing text.</p>
+<p><strong>Soft-token alignment.</strong> At each step, A feeds back the probability-weighted mixture of the input
+  embeddings of its top-<span class="var">k</span> next-token candidates, with <span class="var">k</span>&nbsp;=&nbsp;50
+  and temperature <span class="var">τ</span>&nbsp;=&nbsp;1, rather than its raw hidden state:</p>
+<p class="eq">x<sub>t</sub> = Σ<sub>j ∈ top-k(z<sub>t</sub>)</sub> softmax(z<sub>t</sub>/τ)<sub>j</sub> · E[j]<span class="lbl">(2)</span></p>
+<p>where <span class="var">z<sub>t</sub></span> are the logits and <span class="var">E</span> is the input-embedding
+  table. We arrived at this after a negative result. Rescaling the raw last-layer hidden state to the mean
+  input-embedding norm worked on Qwen2.5-0.5B but <strong>broke Qwen2.5-1.5B</strong>: a single injected vector produced
+  garbage output. Hidden states at that scale have a few very large outlier dimensions, so their direction is unlike any
+  real token embedding. The soft-token mixture lies inside the convex hull of real embeddings by construction.</p>
+<p><strong>The <code>kvlat</code> payload.</strong> After its latent steps, A's KV cache holds the prompt and the latent
+  steps. Before export, the KV entries covering <strong>only the problem text</strong> are removed with
+  <code>llama_memory_seq_rm</code> on the exact token span; the scaffolding (system prompt, role markers) is kept.
+  Deleting the whole prompt, including position 0, destroyed the receiver's outputs, consistent with the known role of
+  initial tokens as attention sinks. Because the problem text is gone, anything the receiver learns about the problem
+  must have been encoded in the latent steps' KV, which was computed while attending to the problem.</p>
+
+<h3 id="s5-3"><span class="n">5.3</span>Hardware and software</h3>
+<div class="tw"><table>
+  <caption><b>Table 3.</b> Experimental platform.</caption>
+  <tbody>
+    <tr><th>Machine</th><td>Mac Pro (Late 2013), Xeon E5-2697 v2 (12 cores, AVX but no AVX2), 64 GB RAM</td></tr>
+    <tr><th>GPUs</th><td>2 × AMD FirePro D700 (Tahiti, 6 GB each), Mesa 25.3.5 RADV Vulkan</td></tr>
+    <tr><th>OS</th><td>Fedora 43, Linux 6.18</td></tr>
+    <tr><th>Model</th><td>Qwen2.5-1.5B-Instruct, F16 GGUF</td></tr>
+    <tr><th>Data</th><td>GSM8K test set</td></tr>
+    <tr><th>Sender cost</th><td>~1.6–1.7 s per 40-step latent message on one D700 (prompt prefill plus 40 latent steps); one latent step costs about one generated token</td></tr>
+  </tbody></table></div>
+</section>
+
+<!-- ════════════════ 6 ════════════════ -->
+<section class="col">
+<h2 id="s6"><span class="n">6</span>Results</h2>
+<h3 id="s6-1"><span class="n">6.1</span>The latent channel carries information</h3>
+<p>Before securing a channel, we checked that it carries something.</p>
+<p><strong>Shared task.</strong> When both agents see the full GSM8K problem, latent handoff matches text handoff on
+  accuracy over 100 problems: B alone 70%, text handoff 74%, KV handoff with 40 latent steps 75%. None of these
+  differences is significant (exact McNemar: KV vs B alone p&nbsp;=&nbsp;0.33; KV vs text p&nbsp;=&nbsp;1.0). KV handoff took
+  <strong>8.9&nbsp;s per problem against 15.2&nbsp;s for text</strong> and was faster on 99 of 100 problems. That test
+  cannot show the channel carries information, though, because B can solve the problem alone.</p>
+<p><strong>Split-information task.</strong> A reads the full problem. B sees <strong>only the final question
+  sentence</strong>, for example <em>“How much in dollars does she make every day at the farmers' market?”</em>, and must
+  rely on A's message for the numbers. A <em>hidden fact</em> counts as transferred when a number from the problem that
+  B was not shown appears in B's answer. Numbers written as words are not counted, so this undercounts.</p>
+</section>
+<figure class="wide" id="fig4"><svg viewBox="0 0 1000 268" role="img" aria-label="Split-information task: accuracy and hidden facts transferred for each configuration." xmlns="http://www.w3.org/2000/svg"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 z" style="fill:var(--rail)"/></marker></defs><text x="196.0" y="16.0" class="f-gl" text-anchor="start" >Accuracy (of 30)</text><text x="560.0" y="16.0" class="f-gl" text-anchor="start" >Hidden facts in B's answer (of 78)</text><line x1="196.0" y1="24" x2="196.0" y2="240" style="stroke:var(--rule)"/><text x="196.0" y="254.0" class="f-tk" text-anchor="middle" >0%</text><line x1="560.0" y1="24" x2="560.0" y2="240" style="stroke:var(--rule)"/><text x="560.0" y="254.0" class="f-tk" text-anchor="middle" >0%</text><line x1="264.5" y1="24" x2="264.5" y2="240" style="stroke:var(--rule)"/><text x="264.5" y="254.0" class="f-tk" text-anchor="middle" >25%</text><line x1="645.0" y1="24" x2="645.0" y2="240" style="stroke:var(--rule)"/><text x="645.0" y="254.0" class="f-tk" text-anchor="middle" >25%</text><line x1="333.0" y1="24" x2="333.0" y2="240" style="stroke:var(--rule)"/><text x="333.0" y="254.0" class="f-tk" text-anchor="middle" >50%</text><line x1="730.0" y1="24" x2="730.0" y2="240" style="stroke:var(--rule)"/><text x="730.0" y="254.0" class="f-tk" text-anchor="middle" >50%</text><line x1="401.5" y1="24" x2="401.5" y2="240" style="stroke:var(--rule)"/><text x="401.5" y="254.0" class="f-tk" text-anchor="middle" >75%</text><line x1="815.0" y1="24" x2="815.0" y2="240" style="stroke:var(--rule)"/><text x="815.0" y="254.0" class="f-tk" text-anchor="middle" >75%</text><line x1="470.0" y1="24" x2="470.0" y2="240" style="stroke:var(--rule)"/><text x="470.0" y="254.0" class="f-tk" text-anchor="middle" >100%</text><line x1="900.0" y1="24" x2="900.0" y2="240" style="stroke:var(--rule)"/><text x="900.0" y="254.0" class="f-tk" text-anchor="middle" >100%</text><text x="14.0" y="47.0" class="f-lbl" text-anchor="start" >B alone (no message)</text><rect x="196" y="34" width="18.3" height="18" rx="2" style="fill:var(--rail);opacity:.8"/><text x="220.3" y="47.0" class="f-tk" text-anchor="start" >2/30</text><rect x="560" y="34" width="52.3" height="18" rx="2" style="fill:var(--rail);opacity:.8"/><text x="618.3" y="47.0" class="f-tk" text-anchor="start" >12/78</text><text x="14.0" y="77.0" class="f-cap" text-anchor="start" >kvlat 40</text><rect x="196" y="64" width="18.3" height="18" rx="2" style="fill:var(--cool);opacity:.8"/><text x="220.3" y="77.0" class="f-tk" text-anchor="start" >2/30</text><rect x="560" y="64" width="87.2" height="18" rx="2" style="fill:var(--cool);opacity:.8"/><text x="653.2" y="77.0" class="f-tk" text-anchor="start" >20/78</text><text x="14.0" y="107.0" class="f-cap" text-anchor="start" >kvlat 40, facts first</text><rect x="196" y="94" width="54.8" height="18" rx="2" style="fill:var(--cool);opacity:.8"/><text x="256.8" y="107.0" class="f-tk" text-anchor="start" >6/30</text><rect x="560" y="94" width="170.0" height="18" rx="2" style="fill:var(--cool);opacity:.8"/><text x="736.0" y="107.0" class="f-tk" text-anchor="start" >39/78</text><text x="14.0" y="137.0" class="f-cap" text-anchor="start" >kvlat 120</text><rect x="196" y="124" width="100.5" height="18" rx="2" style="fill:var(--cool);opacity:.8"/><text x="302.5" y="137.0" class="f-tk" text-anchor="start" >11/30</text><rect x="560" y="124" width="235.4" height="18" rx="2" style="fill:var(--cool);opacity:.8"/><text x="801.4" y="137.0" class="f-tk" text-anchor="start" >54/78</text><text x="14.0" y="167.0" class="f-cap" text-anchor="start" >kvlat 120, facts first</text><rect x="196" y="154" width="118.7" height="18" rx="2" style="fill:var(--cool);opacity:.8"/><text x="320.7" y="167.0" class="f-tk" text-anchor="start" >13/30</text><rect x="560" y="154" width="296.4" height="18" rx="2" style="fill:var(--cool);opacity:.8"/><text x="862.4" y="167.0" class="f-tk" text-anchor="start" >68/78</text><text x="14.0" y="197.0" class="f-lbl" text-anchor="start" >kvlat 200</text><rect x="196" y="184" width="146.1" height="18" rx="2" style="fill:var(--cool);opacity:.8"/><text x="348.1" y="197.0" class="f-tk" text-anchor="start" >16/30</text><rect x="560" y="184" width="296.4" height="18" rx="2" style="fill:var(--cool);opacity:.8"/><text x="862.4" y="197.0" class="f-tk" text-anchor="start" >68/78</text><text x="14.0" y="227.0" class="f-lbl" text-anchor="start" >text handoff</text><rect x="196" y="214" width="191.8" height="18" rx="2" style="fill:var(--warm);opacity:.8"/><text x="393.8" y="227.0" class="f-tk" text-anchor="start" >21/30</text><rect x="560" y="214" width="309.5" height="18" rx="2" style="fill:var(--warm);opacity:.8"/><text x="875.5" y="227.0" class="f-tk" text-anchor="start" >71/78</text></svg>
+  <figcaption><b>Figure 4.</b> Split-information task, 30 problems and 78 hidden facts. Grey: B alone. Blue: latent-only
+    <code>kvlat</code> channel at 40, 120 and 200 steps. Amber: text handoff, for reference. Exact values in Table 4.</figcaption></figure>
+<section class="col">
+<div class="tw"><table>
+  <caption><b>Table 4.</b> Split-information task (30 problems, 78 hidden facts).</caption>
+  <thead><tr><th>Configuration</th><th class="n">Accuracy</th><th class="n">Hidden facts transferred</th><th class="n">Time / problem</th></tr></thead>
+  <tbody>
+    <tr><td>B alone (no message)</td><td class="n">2/30 (7%)</td><td class="n">12/78 (15%, chance)</td><td class="n">6.1 s</td></tr>
+    <tr><td><code>kvlat</code>, 40 steps</td><td class="n">2/30</td><td class="n">20/78 (26%)</td><td class="n">7.4 s</td></tr>
+    <tr><td><code>kvlat</code>, 40 steps, A restates facts first</td><td class="n">6/30</td><td class="n">39/78 (50%)</td><td class="n">7.8 s</td></tr>
+    <tr><td><code>kvlat</code>, 120 steps</td><td class="n">11/30 (37%)</td><td class="n">54/78 (69%)</td><td class="n">9.7 s</td></tr>
+    <tr><td><code>kvlat</code>, 120 steps, A restates facts first</td><td class="n">13/30 (43%)</td><td class="n">68/78 (87%)</td><td class="n">10.5 s</td></tr>
+    <tr class="em"><td><code>kvlat</code>, 200 steps</td><td class="n">16/30 (53%)</td><td class="n">68/78 (87%)</td><td class="n">13.2 s</td></tr>
+    <tr><td>Text handoff (reference)</td><td class="n">21/30 (70%)</td><td class="n">71/78 (91%)</td><td class="n">15.3 s</td></tr>
+  </tbody></table></div>
+<p>Problem by problem, <code>kvlat</code> at 200 steps solved 14 problems that B alone failed and failed none that B alone
+  solved (exact sign test, p&nbsp;≈&nbsp;1.2×10⁻⁴). Against text handoff the difference is 1 vs 6 (p&nbsp;=&nbsp;0.13, not
+  significant at n&nbsp;=&nbsp;30). The text reference used the facts-first A prompt; the B-alone baseline does not depend
+  on A's prompt.</p>
+<div class="callout warn"><p><strong>Qualification.</strong> The soft-token mixtures have low entropy, 0.2–0.9 nats per
+  step. Each latent step therefore carries roughly one token's worth of content and costs one forward pass.
+  Training-free soft-token latents behave like <strong>silent text</strong>: they save time only when they use fewer
+  steps than text uses words. More information per step likely requires a trained adapter (§7).</p></div>
+
+<h3 id="s6-2"><span class="n">6.2</span>Replay drift, and why checking hidden states is not enough</h3>
+<p>Setup: 10 problems × 40 latent steps. The sender runs on GPU 1; auditors replay teacher-forced on GPU 0 and on the
+  CPU.</p>
+<div class="tw"><table>
+  <caption><b>Table 5.</b> Replay drift, hidden states <span class="var">h</span> and emitted latent vectors <span class="var">x</span>.</caption>
+  <thead><tr><th>Comparison</th><th>Hidden states <span class="var">h</span></th><th>Latent vectors <span class="var">x</span></th></tr></thead>
+  <tbody>
+    <tr><td>Same GPU, run twice</td><td>400/400 steps bit-identical</td><td>identical</td></tr>
+    <tr><td>GPU 1 → GPU 0 replay</td><td>400/400 bit-identical</td><td>identical</td></tr>
+    <tr><td>GPU 1 → CPU replay</td><td>10/400 bit-identical; rel. error mean 1.2×10⁻⁴, max 3.9×10⁻⁴; top-128 index overlap ≥ 99.2%; bf16 mantissa error ≤ 1 ulp</td><td>rel. error mean 1.0×10⁻⁴, max 1.7×10⁻³</td></tr>
+    <tr class="em"><td>Liar (1% from step 10), CPU auditor</td><td>rel. error mean 1.2×10⁻⁴: indistinguishable from honest</td><td>≈ 10⁻² on exactly the 300 tampered steps</td></tr>
+  </tbody></table></div>
+</section>
+<figure class="wide" id="fig5"><svg viewBox="0 0 1000 226" role="img" aria-label="Relative error of hidden states and emitted vectors for honest and lying senders." xmlns="http://www.w3.org/2000/svg"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 z" style="fill:var(--rail)"/></marker></defs><line x1="300.0" y1="22" x2="300.0" y2="198" style="stroke:var(--rule)"/><text x="300.0" y="16.0" class="f-tk" text-anchor="middle" >1e-6</text><line x1="432.0" y1="22" x2="432.0" y2="198" style="stroke:var(--rule)"/><text x="432.0" y="16.0" class="f-tk" text-anchor="middle" >1e-5</text><line x1="564.0" y1="22" x2="564.0" y2="198" style="stroke:var(--rule)"/><text x="564.0" y="16.0" class="f-tk" text-anchor="middle" >1e-4</text><line x1="696.0" y1="22" x2="696.0" y2="198" style="stroke:var(--rule)"/><text x="696.0" y="16.0" class="f-tk" text-anchor="middle" >1e-3</text><line x1="828.0" y1="22" x2="828.0" y2="198" style="stroke:var(--rule)"/><text x="828.0" y="16.0" class="f-tk" text-anchor="middle" >1e-2</text><line x1="960.0" y1="22" x2="960.0" y2="198" style="stroke:var(--rule)"/><text x="960.0" y="16.0" class="f-tk" text-anchor="middle" >1e-1</text><text x="14.0" y="54.0" class="f-lbl" text-anchor="start" >Hidden states h</text><text x="288.0" y="54.0" class="f-cap" text-anchor="end" >honest</text><line x1="300" y1="50" x2="960" y2="50" style="stroke:var(--rail)"/><line x1="574.5" y1="50" x2="642.0" y2="50" style="stroke:var(--ink3);stroke-width:3;opacity:.45"/><text x="642.0" y="67.0" class="f-tk halo" text-anchor="middle" >max 3.9e-4</text><circle cx="574.5" cy="50" r="5.5" style="fill:var(--ink3)"/><text x="574.5" y="41.0" class="f-tk halo" text-anchor="middle" >mean 1.2e-4</text><text x="288.0" y="94.0" class="f-cap" text-anchor="end" >liar (1% from step 10)</text><line x1="300" y1="90" x2="960" y2="90" style="stroke:var(--rail)"/><circle cx="574.5" cy="90" r="5.5" style="fill:var(--loss)"/><text x="574.5" y="81.0" class="f-tk halo" text-anchor="middle" >mean 1.2e-4</text><text x="14.0" y="148.0" class="f-lbl" text-anchor="start" >Emitted vectors x</text><text x="288.0" y="148.0" class="f-cap" text-anchor="end" >honest</text><line x1="300" y1="144" x2="960" y2="144" style="stroke:var(--rail)"/><line x1="564.0" y1="144" x2="726.4" y2="144" style="stroke:var(--ink3);stroke-width:3;opacity:.45"/><text x="726.4" y="161.0" class="f-tk halo" text-anchor="middle" >max 1.7e-3</text><circle cx="564.0" cy="144" r="5.5" style="fill:var(--ink3)"/><text x="564.0" y="135.0" class="f-tk halo" text-anchor="middle" >mean 1.0e-4</text><text x="288.0" y="188.0" class="f-cap" text-anchor="end" >liar, tampered steps</text><line x1="300" y1="184" x2="960" y2="184" style="stroke:var(--rail)"/><circle cx="828.0" cy="184" r="5.5" style="fill:var(--loss)"/><text x="828.0" y="175.0" class="f-tk halo" text-anchor="middle" >≈ 1e-2</text><text x="14.0" y="216.0" class="f-sub" text-anchor="start" >GPU 1 → CPU replay, 10 problems × 40 steps. The liar's hidden states sit exactly on the honest ones; its emitted vectors are off by two orders of magnitude.</text></svg>
+  <figcaption><b>Figure 5.</b> Where the lie lives. Relative error on a log scale for the GPU 1 → CPU replay. Hidden-state
+    checks cannot separate the liar from honest drift; the emission check separates them by two orders of
+    magnitude.</figcaption></figure>
+<section class="col">
+<p><strong>Same-backend replay is bit-exact.</strong> llama.cpp's Vulkan backend on two identical GPUs, and repeated
+  runs on one GPU, produced identical bits. An auditor on matching hardware can compare hashes, not tolerances.</p>
+<p><strong>Hidden-state verification misses the lie.</strong> The liar's hidden states pass every TOPLOC-style check
+  (top-k overlap, exponent match, mantissa error) at honest levels. That is expected once you see it: the auditor feeds
+  the tampered vectors forward, so every hidden state it computes is <em>consistent</em> with them. The dishonesty is in
+  the step that turns the model's output into the next transmitted vector, the <strong>emission</strong>, and only
+  recomputing that step exposes it.</p>
+<div class="callout"><p>This is the central argument for including an emission transcript in latent messages.
+  Verifying the inference alone <a class="cite" href="#r14">[14]</a> does not verify the message.</p></div>
+
+<h3 id="s6-3"><span class="n">6.3</span>Attack matrix</h3>
+<p>The sender ran on GPU 1 and emitted 5 messages of 40 steps each; auditors ran on GPU 0 and on the CPU.</p>
+<div class="tw"><table>
+  <caption><b>Table 6.</b> Attack matrix: 14 checks, all behaved as expected.</caption>
+  <thead><tr><th>Scenario</th><th>Transport (<code>nl_verify</code>)</th><th>Computation (<code>nl_audit</code>)</th></tr></thead>
+  <tbody>
+    <tr><td>Honest ledger</td><td class="pass">OK</td><td class="pass">GPU 0: 5/5 PASS exact (payload bit-identical). CPU: 5/5 PASS tolerant (emission ≤ 1.7×10⁻³, payload ≤ 2.4×10⁻⁵)</td></tr>
+    <tr><td>Byte flipped in transit</td><td class="fail">FAIL (hash)</td><td class="na">n/a</td></tr>
+    <tr><td>Message dropped / replayed</td><td class="fail">FAIL (chain)</td><td class="na">n/a</td></tr>
+    <tr><td>Wrong identity expected</td><td class="fail">FAIL</td><td class="na">n/a</td></tr>
+    <tr><td>Auditor given doctored inputs</td><td class="na">n/a</td><td class="fail">FAIL (input commitment)</td></tr>
+    <tr class="em"><td>Emission liar, 1%, valid signature</td><td class="pass">OK</td><td class="fail">FAIL on 30/40 steps from step 10 (GPU and CPU)</td></tr>
+    <tr class="em"><td>KV liar (gross corruption), valid signature</td><td class="pass">OK</td><td class="fail">FAIL, payload error 0.99 (GPU and CPU)</td></tr>
+  </tbody></table></div>
+<p>The honest-key liars pass the transport tier with valid signatures. Only the computation tier catches them.</p>
+
+<h3 id="s6-4"><span class="n">6.4</span>Detection curves and false-alarm rates</h3>
+<p>Setup: 50 honest messages and 20 messages per liar setting, 40 steps each. Emission tampering starts at step 10, so
+  30 of 40 steps are tampered.</p>
+<p><strong>Same backend (GPU 0).</strong> All 2,000 honest steps and 50 payloads were bit-identical. With an exact test,
+  every liar at every size was detected, with zero false alarms.</p>
+<p><strong>Cross backend (CPU), emission.</strong> Honest per-step error: median 9.3×10⁻⁶, p99 9.3×10⁻⁴, p99.9
+  2.5×10⁻³, max 2.95×10⁻³.</p>
+<div class="tw"><table>
+  <caption><b>Table 7.</b> Emission tests, CPU auditor.</caption>
+  <thead><tr><th>Test</th><th>Honest worst case</th><th class="n">False alarms</th><th>Smallest tampering caught 20/20</th></tr></thead>
+  <tbody>
+    <tr><td>Step &gt; 3×10⁻³</td><td>2.95×10⁻³</td><td class="n">0/50</td><td>1%, but <strong>no safety margin</strong></td></tr>
+    <tr class="em"><td>Step &gt; 5×10⁻³</td><td>2.95×10⁻³</td><td class="n">0/50</td><td>0.5% (any number of steps)</td></tr>
+    <tr class="em"><td>Median &gt; 2×10⁻⁴</td><td>per-message median ≤ 8.8×10⁻⁵</td><td class="n">0/50</td><td>0.05%, smallest tested (liar median = tamper size)</td></tr>
+    <tr class="em"><td>Count: &gt; 15 steps above 3×10⁻⁴</td><td>at most 10 steps</td><td class="n">0/50</td><td>any size above 0.03% on ≥ 16 steps</td></tr>
+  </tbody></table></div>
+<p>The median test is about 10× more sensitive than the per-step test, because honest drift is concentrated in a few
+  near-tie steps while a liar's error is steady.</p>
+<p><strong>Cross backend (CPU), KV payload.</strong> Honest error: max 3.4×10⁻⁵. For the subtle KV liar, payload error is
+  about 0.58·<span class="var">ε</span>, as expected for uniform noise (1/√3 ≈ 0.58).</p>
+<div class="tw"><table>
+  <caption><b>Table 8.</b> KV payload test: detections out of 20 per poisoning size <span class="var">ε</span>.</caption>
+  <thead><tr><th>Payload tolerance</th><th class="n">False alarms</th><th class="n">ε = 0.1%</th><th class="n">0.3%</th><th class="n">1%</th><th class="n">3%</th></tr></thead>
+  <tbody>
+    <tr class="em"><td>10⁻⁴</td><td class="n">0/50</td><td class="n">20/20</td><td class="n">20/20</td><td class="n">20/20</td><td class="n">20/20</td></tr>
+    <tr><td>10⁻³</td><td class="n">0/50</td><td class="n">0/20</td><td class="n">20/20</td><td class="n">20/20</td><td class="n">20/20</td></tr>
+    <tr><td>10⁻²</td><td class="n">0/50</td><td class="n">0/20</td><td class="n">0/20</td><td class="n">0/20</td><td class="n">20/20</td></tr>
+  </tbody></table></div>
+<p>At a tolerance of 10⁻⁴, the estimated detection floor is <span class="var">ε</span> ≈ 0.02%. Figure 6 summarizes
+  the margins.</p>
+</section>
+<figure class="wide" id="fig6"><svg viewBox="0 0 1000 252" role="img" aria-label="Worst honest error, threshold and smallest detected liar for each tolerant-tier test, log scale." xmlns="http://www.w3.org/2000/svg"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 z" style="fill:var(--rail)"/></marker></defs><line x1="230.0" y1="22" x2="230.0" y2="236" style="stroke:var(--rule)"/><text x="230.0" y="16.0" class="f-tk" text-anchor="middle" >1e-6</text><line x1="376.0" y1="22" x2="376.0" y2="236" style="stroke:var(--rule)"/><text x="376.0" y="16.0" class="f-tk" text-anchor="middle" >1e-5</text><line x1="522.0" y1="22" x2="522.0" y2="236" style="stroke:var(--rule)"/><text x="522.0" y="16.0" class="f-tk" text-anchor="middle" >1e-4</text><line x1="668.0" y1="22" x2="668.0" y2="236" style="stroke:var(--rule)"/><text x="668.0" y="16.0" class="f-tk" text-anchor="middle" >1e-3</text><line x1="814.0" y1="22" x2="814.0" y2="236" style="stroke:var(--rule)"/><text x="814.0" y="16.0" class="f-tk" text-anchor="middle" >1e-2</text><line x1="960.0" y1="22" x2="960.0" y2="236" style="stroke:var(--rule)"/><text x="960.0" y="16.0" class="f-tk" text-anchor="middle" >1e-1</text><text x="14.0" y="60.0" class="f-lbl" text-anchor="start" >Emission, per-step test</text><line x1="230" y1="56" x2="960" y2="56" style="stroke:var(--rail)"/><rect x="736.6" y="49" width="77.4" height="14" style="fill:var(--cool);opacity:.13"/><line x1="770.0" y1="42" x2="770.0" y2="70" style="stroke:var(--warm);stroke-width:2"/><text x="770.0" y="37.0" class="f-tk halo" text-anchor="middle" style="fill:var(--warm)">threshold 5e-3</text><circle cx="736.6" cy="56" r="5" style="fill:var(--ink3)"/><text x="740.6" y="77.0" class="f-tk halo" text-anchor="end" >worst honest 2.9e-3</text><circle cx="814.0" cy="56" r="5" style="fill:var(--loss)"/><text x="810.0" y="77.0" class="f-tk halo" text-anchor="start" style="fill:var(--loss)">liar 0.5–1%</text><text x="14.0" y="126.0" class="f-lbl" text-anchor="start" >Emission, median test</text><line x1="230" y1="122" x2="960" y2="122" style="stroke:var(--rail)"/><rect x="513.9" y="115" width="110.2" height="14" style="fill:var(--cool);opacity:.13"/><line x1="566.0" y1="108" x2="566.0" y2="136" style="stroke:var(--warm);stroke-width:2"/><text x="566.0" y="103.0" class="f-tk halo" text-anchor="middle" style="fill:var(--warm)">threshold 2e-4</text><circle cx="513.9" cy="122" r="5" style="fill:var(--ink3)"/><text x="517.9" y="143.0" class="f-tk halo" text-anchor="end" >worst honest 8.8e-5</text><circle cx="624.0" cy="122" r="5" style="fill:var(--loss)"/><text x="620.0" y="143.0" class="f-tk halo" text-anchor="start" style="fill:var(--loss)">liar 0.05%</text><text x="14.0" y="192.0" class="f-lbl" text-anchor="start" >KV payload test</text><line x1="230" y1="188" x2="960" y2="188" style="stroke:var(--rail)"/><rect x="453.6" y="181" width="181.9" height="14" style="fill:var(--cool);opacity:.13"/><line x1="522.0" y1="174" x2="522.0" y2="202" style="stroke:var(--warm);stroke-width:2"/><text x="522.0" y="169.0" class="f-tk halo" text-anchor="middle" style="fill:var(--warm)">threshold 1e-4</text><circle cx="453.6" cy="188" r="5" style="fill:var(--ink3)"/><text x="457.6" y="209.0" class="f-tk halo" text-anchor="end" >worst honest 3.4e-5</text><circle cx="635.5" cy="188" r="5" style="fill:var(--loss)"/><text x="631.5" y="209.0" class="f-tk halo" text-anchor="start" style="fill:var(--loss)">liar 0.1%</text><text x="14.0" y="240.0" class="f-lbl" text-anchor="start" >Same backend, exact test</text><text x="234.0" y="240.0" class="f-cap halo" text-anchor="start" >honest error = 0 on 2,000/2,000 steps and 50/50 payloads: any change is caught</text></svg>
+  <figcaption><b>Figure 6.</b> Detection margins of the tolerant tier, log scale. For each test: the worst honest error
+    over 50 messages (grey), the threshold (amber), and the smallest tampering caught 20/20 (red). The shaded band is
+    the margin between honest drift and the smallest liar caught.</figcaption></figure>
+<section class="col">
+<h3 id="s6-5"><span class="n">6.5</span>Cost</h3>
+<div class="tw"><table>
+  <caption><b>Table 9.</b> Cost on a 3.26 MB message (40 latent steps, about 1.6 s of sender compute).</caption>
+  <thead><tr><th>Operation</th><th>Cost</th></tr></thead>
+  <tbody>
+    <tr><td>Hash + sign</td><td>2.7–4.7 ms</td></tr>
+    <tr><td>Model-file identity (BLAKE3 of a 3.4 GB GGUF)</td><td>3.1 s, once per process</td></tr>
+    <tr><td>Transport verification</td><td>about the cost of hashing the message</td></tr>
+    <tr><td>Replay audit</td><td>about one re-execution: ~1.7 s per message on the GPU, ~4 s on the CPU (from sweep timings)</td></tr>
+  </tbody></table></div>
+<p>The audit costs one re-execution, so the design is meant for <strong>sampled, asynchronous, or post-hoc</strong>
+  auditing, not inline verification of every message.</p>
+</section>
+
+<!-- ════════════════ 7 ════════════════ -->
+<section class="col">
+<h2 id="s7"><span class="n">7</span>Discussion and limitations</h2>
+<p><strong>Where the lie lives.</strong> For latent messages, the emission step (logits → transmitted vector) is part of
+  what must be verified. A scheme that commits only to hidden states, as in TOPLOC-style inference checks, leaves that
+  step open; our emission tamperer passes those checks.</p>
+<p><strong>Exact versus tolerant tier.</strong> On matching hardware the audit is exact and catches any change. Across
+  backends a gap remains: a liar who tampers with only <strong>1–15 of 40 steps, each by 0.03–0.5%</strong>, would pass
+  the tolerant tier. We recommend auditing on the sender's backend when possible. Recording the backend in the header
+  would let auditors choose the right tier automatically.</p>
+<p><strong>Honest computation on bad inputs.</strong> Replay proves a message was honestly computed from its committed
+  inputs. It does not prove those inputs were benign. Content-level inspection is a separate layer. Soft-token latents
+  can be decoded back into their top-k token mixtures, which makes a readable inspector trace possible; that is future
+  work.</p>
+<p><strong>The auditor needs the inputs.</strong> The ledger carries only the input commitment. The inputs must reach
+  the auditor over a trusted path, and they may be sensitive.</p>
+<p><strong>KV format.</strong> We compare KV payloads as f16 words of llama.cpp's internal state blob. That is
+  layout-agnostic but tied to the default F16 cache and to llama.cpp's serialization. A version-independent per-layer KV
+  layout is planned.</p>
+<p><strong>Scale and generality.</strong> These results come from one model family at 1.5B (plus development runs at
+  0.5B), one machine, one task family, and modest samples: 30 split-task problems, and 50 honest plus 20 per liar
+  setting in the sweeps. Thresholds should be recalibrated for other models and backends, and with larger samples.</p>
+<p><strong>Latent efficiency.</strong> Our training-free soft-token channel works but behaves like silent text (§6.1).
+  The verification design does not depend on this: it applies to any latent payload that the sender's model
+  deterministically produces from committed inputs.</p>
+</section>
+
+<!-- ════════════════ 8 ════════════════ -->
+<section class="col">
+<h2 id="s8"><span class="n">8</span>Reproducibility</h2>
+<p>Everything needed is in <a href="https://github.com/sellasiyer/latent-ledger/tree/main/src"><code>src/</code></a>;
+  <code>src/README.md</code> documents every tool and option.</p>
+<pre><code>cd src
+make data          # GSM8K test set
+make               # all tools; vendored crypto; needs llama.cpp at ~/src/llama.cpp
+                   # (commit 279ba5e94, Vulkan build)
+./drift_test.sh    # §6.2  replay drift
+./m2_test.sh       # §6.3  14-check attack matrix
+./m3_sweep.sh      # §6.4  false alarms and detection curves (~35 minutes)
+./neuralese -m MODEL -d data/gsm8k_test.jsonl -n 30 --split \
+    --modes single,text,kvlat --latent-steps 200          # §6.1</code></pre>
+</section>
+
+<!-- ════════════════ 9 ════════════════ -->
+<section class="col">
+<h2 id="s9"><span class="n">9</span>Future work</h2>
+<ul>
+  <li>A version-independent KV layout, enabling per-layer tolerant comparison and cross-version messages.</li>
+  <li>Recording the backend in the header, so auditors select the exact tier automatically.</li>
+  <li>Zero-copy shared-memory transport between agent processes, in a ring buffer over hugepages.</li>
+  <li>Batched agents (64 sequences per pass, measured at about 6× throughput on this hardware for Qwen2.5-0.5B).</li>
+  <li>A soft-token <strong>inspector</strong> for content-level review of latent messages.</li>
+  <li>Larger models and other backends; trained adapters for denser latent steps.</li>
+</ul>
+
+<h2 id="ack">Acknowledgments</h2>
+<p>The code and this report were developed with AI assistance (Claude). All experiments were run on the author's
+  hardware, and all reported numbers come from those runs.</p>
+
+<h2 id="refs">References</h2>
+<ol class="refs">
+  <li id="r1">Y. Liu. <em>Beyond Tokens: A Unified Framework for Latent Communication in LLM-based Multi-Agent Systems.</em> arXiv:2606.05711, 2026.</li>
+  <li id="r2">J. Zou et al. <em>Latent Collaboration in Multi-Agent Systems</em> (LatentMAS). arXiv:2511.20639, 2025.</li>
+  <li id="r3">Z. Du et al. <em>Enabling Agents to Communicate Entirely in Latent Space</em> (Interlat). arXiv:2511.09149; ACL 2026.</li>
+  <li id="r4">L. Brito, C. Baquero. <em>When Latent Agents Lie: KV-Cache Integrity in Multi-Agent LLM Collaboration.</em> arXiv:2606.28958, 2026.</li>
+  <li id="r5"><em>KVMARK: Fragile Watermarking for KV-Cache Integrity in Latent Multi-Agent Systems.</em> arXiv:2611.20454, 2026.</li>
+  <li id="r6"><em>PCM: A Proof-Carrying Message Protocol for Verifiable Multi-Agent Communication.</em> arXiv:2610.39109, 2026.</li>
+  <li id="r7">R. Sharif. <em>Agent Audit Trail: A Standard Logging Format for Autonomous AI Systems.</em> IETF Internet-Draft draft-sharif-agent-audit-trail, 2026.</li>
+  <li id="r8">N. Sahu. <em>Signed, Hash-Chained Action Receipts for AI Agents.</em> IETF Internet-Draft draft-sahu-agent-action-receipts-00, 2026.</li>
+  <li id="r9"><em>Selective and Hybrid-State Communication for Latent Multi-Agent Systems</em> (SelectKV, HyLaMAS). arXiv:2610.37779, 2026.</li>
+  <li id="r10">H. Ye et al. <em>KVComm: Online Cross-context KV-cache Communication for Efficient LLM-based Multi-agent Systems.</em> arXiv:2510.12872, 2025.</li>
+  <li id="r11"><em>LCGuard: Latent Communication Guard for Safe KV Sharing in Multi-Agent Systems.</em> arXiv:2605.22786, 2026.</li>
+  <li id="r12">Z. Zhou. <em>Governing Dynamic Capabilities: Cryptographic Binding and Reproducibility Verification for AI Agent Tool Use.</em> arXiv:2603.14332, 2026.</li>
+  <li id="r13"><em>Signed but Not Safe: Requirement Integrity in Multi-Agent LLM Handoffs.</em> arXiv:2611.07483, 2026.</li>
+  <li id="r14">J. M. Ong et al. <em>TOPLOC: A Locality Sensitive Hashing Scheme for Trustless Verifiable Inference.</em> ICML 2025; arXiv:2501.16007.</li>
+  <li id="r15">Mooncake: KVCache-centric disaggregated architecture and Transfer Engine. github.com/kvcache-ai/Mooncake.</li>
+  <li id="r16">NVIDIA Inference Transfer Library (NIXL). developer.nvidia.com.</li>
+  <li id="r17">LMCache. arXiv:2510.09665, 2025.</li>
+  <li id="r18">S. Josefsson, I. Liusvaara. <em>Edwards-Curve Digital Signature Algorithm (EdDSA).</em> RFC 8032, 2017.</li>
+  <li id="r19">BLAKE3 team. <em>BLAKE3 specification and reference implementation.</em> github.com/BLAKE3-team/BLAKE3.</li>
+  <li id="r20">L. Vaillant. <em>Monocypher.</em> github.com/LoupVaillant/Monocypher.</li>
+</ol>
+
+<h2 id="cite">Citation</h2>
+<pre class="bib"><code>@techreport{iyer2026latentledger,
+  title       = {Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents},
+  author      = {Iyer, Sella},
+  year        = {2026},
+  month       = dec,
+  number      = {v0.1},
+  type        = {Technical report},
+  url         = {https://sellasiyer.github.io/latent-ledger/paper}
+}</code></pre>
+</section>
+</article>
+
+<footer class="noprint">Latent Ledger · technical report v0.1 · <a href="./">architecture diagram</a> ·
+  <a href="https://github.com/sellasiyer/latent-ledger">source</a> · IBM Plex fonts under the SIL Open Font License</footer>
+</div>
+</body>
+</html>

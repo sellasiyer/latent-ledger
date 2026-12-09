@@ -6,7 +6,7 @@ Other work authenticates the *transport* of latent messages (hidden states, KV c
 
 **[Animated architecture diagram →](https://sellasiyer.github.io/latent-ledger/)** (source: [`docs/index.html`](docs/index.html))
 
-📄 **Technical report:** [Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents](docs/paper.md) (on GitHub Pages at [`/paper`](https://sellasiyer.github.io/latent-ledger/paper))
+📄 **Technical report:** [Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents](https://sellasiyer.github.io/latent-ledger/paper) · [PDF](docs/latent-ledger-v0.1.pdf) (source: [`docs/paper.html`](docs/paper.html))
 
 ## What it does
 
@@ -38,7 +38,7 @@ Qwen2.5-1.5B on a 2013 Mac Pro with 2× FirePro D700 and a Xeon:
 ## Repository layout
 
 ```
-docs/   animated architecture page (index.html) + technical report (paper.md), GitHub Pages source
+docs/   GitHub Pages site: architecture page (index.html), technical report (paper.html + PDF), self-hosted IBM Plex fonts (OFL)
 src/    C sources, Makefile, test and sweep scripts, vendored crypto (Monocypher, BLAKE3)
 ```
 
