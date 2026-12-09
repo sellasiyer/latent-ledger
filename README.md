@@ -4,7 +4,9 @@
 
 Other work authenticates the *transport* of latent messages (hidden states, KV caches) between agents. Latent Ledger verifies the *computation* that produced them, in plain C on llama.cpp.
 
-📄 **Technical report:** [Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents](docs/index.md) (also published via GitHub Pages from `docs/`)
+**[Animated architecture diagram →](https://sellasiyer.github.io/latent-ledger/)** (source: [`docs/index.html`](docs/index.html))
+
+📄 **Technical report:** [Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents](docs/paper.md) (on GitHub Pages at [`/paper`](https://sellasiyer.github.io/latent-ledger/paper))
 
 ## What it does
 
@@ -36,7 +38,7 @@ Qwen2.5-1.5B on a 2013 Mac Pro with 2× FirePro D700 and a Xeon:
 ## Repository layout
 
 ```
-docs/   technical report (GitHub Pages source)
+docs/   animated architecture page (index.html) + technical report (paper.md), GitHub Pages source
 src/    C sources, Makefile, test and sweep scripts, vendored crypto (Monocypher, BLAKE3)
 ```
 

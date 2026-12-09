@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Latent Ledger: architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#f0f3f7; --panel:#e3e9f1; --sunk:#d7dfe9; --ink:#0f1c2b;
+  --ink2:#44586f; --ink3:#7889a0; --rule:#ccd6e2; --rail:#b6c3d2;
+  --cool:#1c7d9c; --warm:#b3731c; --loss:#b04a3a; --spark:#0d566e; --ok:#2f7d55;
+}
+@media (prefers-color-scheme:dark){ :root:not([data-theme="light"]){
+  --ground:#0a1420; --panel:#13202e; --sunk:#0d1926; --ink:#e7eef7;
+  --ink2:#9db2c8; --ink3:#5f7490; --rule:#20303f; --rail:#2a3d4f;
+  --cool:#4fbfe0; --warm:#e8a54a; --loss:#e2705c; --spark:#7fd8f5; --ok:#5cc28b;
+}}
+:root[data-theme="dark"]{
+  --ground:#0a1420; --panel:#13202e; --sunk:#0d1926; --ink:#e7eef7;
+  --ink2:#9db2c8; --ink3:#5f7490; --rule:#20303f; --rail:#2a3d4f;
+  --cool:#4fbfe0; --warm:#e8a54a; --loss:#e2705c; --spark:#7fd8f5; --ok:#5cc28b;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--ground);color:var(--ink);
+  font-family:"IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;font-size:15px;line-height:1.55;
+  -webkit-font-smoothing:antialiased}
+a{color:var(--cool)}
+.mono{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.wrap{max-width:1200px;margin:0 auto;padding:44px 26px 80px}
+section{margin-top:58px}
+h2{font-size:15px;font-weight:600;margin:0}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:20px;
+  padding-bottom:9px;border-bottom:1px solid var(--rule);margin-bottom:20px}
+.head p{margin:0;color:var(--ink3);font-size:12.5px;text-align:right}
+p.lede{color:var(--ink2);max-width:72ch;margin:0 0 18px;font-size:14.5px}
+
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:36px;align-items:end;
+  padding-bottom:24px;border-bottom:1px solid var(--rule)}
+h1{margin:0 0 6px;font-size:21px;font-weight:600;letter-spacing:-.01em}
+.hero p{margin:0;color:var(--ink2);max-width:60ch;font-size:14.5px}
+.hero .links{margin-top:12px;font-size:13px}
+.big{text-align:right;line-height:.92}
+.big .n{font-family:"IBM Plex Mono",monospace;font-size:clamp(52px,10vw,96px);
+  font-weight:500;letter-spacing:-.045em;font-variant-numeric:tabular-nums}
+.big .u{font-size:.32em;color:var(--ink2);margin-left:.12em;letter-spacing:0}
+.big .c{color:var(--ink2);font-size:13px;margin-top:10px;line-height:1.4}
+
+.strip{display:flex;flex-wrap:wrap;margin:22px 0 0;padding:0;list-style:none;
+  border:1px solid var(--rule);border-radius:3px;overflow:hidden}
+.strip li{flex:1 1 128px;padding:11px 14px;border-right:1px solid var(--rule);min-width:0}
+.strip li:last-child{border-right:0}
+.strip b{display:block;font-family:"IBM Plex Mono",monospace;font-weight:500;font-size:16px;
+  font-variant-numeric:tabular-nums}
+.strip span{color:var(--ink3);font-size:12px}
+
+.scroll{overflow-x:auto;padding:4px;margin:0 -4px}
+svg{display:block;width:100%;height:auto}
+text{font-family:"IBM Plex Sans",sans-serif}
+.t-mono{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
+
+/* shared svg text */
+.cap{font-size:11px;fill:var(--ink2)}
+.tick{font-size:10px;fill:var(--ink3)}
+.lbl{font-size:11.5px;font-weight:500;fill:var(--ink)}
+.sub{font-size:9.5px;fill:var(--ink3)}
+.grp{fill:none;stroke:var(--rail);stroke-dasharray:3 3}
+.gl{font-size:10.5px;fill:var(--ink3);font-weight:500}
+.box{fill:var(--panel);stroke:var(--rule)}
+.wire{stroke:var(--rail);stroke-width:1.3;fill:none}
+.wire-d{stroke:var(--rail);stroke-width:1.1;fill:none;stroke-dasharray:4 4;opacity:.8}
+.hit{cursor:pointer}
+.dim{opacity:.28}
+.halo{paint-order:stroke;stroke:var(--ground);stroke-width:4px;stroke-linejoin:round}
+
+#msg{min-width:900px} #flow{min-width:960px} #audit{min-width:900px} #margin{min-width:900px}
+
+/* detail */
+.detail{margin-top:20px;padding:16px 19px;background:var(--panel);border-radius:4px;
+  border-left:3px solid var(--rail);min-height:88px}
+.detail h3{margin:0 0 3px;font-size:14.5px;font-weight:600}
+.detail .m{margin:0 0 9px;color:var(--ink3);font-size:12px;font-family:"IBM Plex Mono",monospace}
+.detail p{margin:0;color:var(--ink2);font-size:13.5px;max-width:78ch}
+
+/* controls */
+.ctl{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:18px}
+button{font:inherit;font-size:12.5px;padding:6px 14px;border-radius:3px;
+  border:1px solid var(--rail);background:none;color:var(--ink);cursor:pointer}
+button:hover{background:var(--panel)}
+button[aria-pressed="true"]{background:var(--panel);border-color:var(--ink3)}
+button:focus-visible{outline:2px solid var(--spark);outline-offset:1px}
+.rng{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink2)}
+input[type=range]{width:130px;accent-color:var(--spark)}
+.note{margin-left:auto;color:var(--ink3);font-size:12px;font-family:"IBM Plex Mono",monospace}
+
+/* cost bars */
+.race{display:grid;gap:14px;margin-top:6px}
+.rrow{display:grid;grid-template-columns:minmax(140px,220px) minmax(0,1fr) 104px;gap:14px;align-items:center}
+.rrow .k{font-size:13px;color:var(--ink2)}
+.rtrack{position:relative;height:22px;background:var(--sunk);border-radius:2px;overflow:hidden}
+.rbar{position:absolute;inset:0 auto 0 0;border-radius:2px;width:0;transition:width 1.1s ease-out}
+.rval{font-family:"IBM Plex Mono",monospace;font-size:12.5px;text-align:right;color:var(--ink2)}
+
+table{border-collapse:collapse;width:100%;margin-top:22px;font-size:13px}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--rule)}
+th{color:var(--ink3);font-weight:500;font-size:12px}
+td.n{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
+.pass{color:var(--ok)} .fail{color:var(--loss)} .na{color:var(--ink3)}
+
+.finding{margin-top:26px;padding:18px 20px;border-left:3px solid var(--cool);
+  background:var(--panel);border-radius:4px}
+.finding p{margin:0;color:var(--ink2);font-size:13.5px;max-width:80ch}
+.finding p+p{margin-top:9px}
+.finding strong{color:var(--ink);font-weight:600}
+.finding.warn{border-left-color:var(--warm)}
+
+footer{margin-top:64px;padding-top:18px;border-top:1px solid var(--rule);
+  color:var(--ink3);font-size:12px}
+
+@media (max-width:680px){
+  .wrap{padding:28px 16px 56px}
+  .hero{grid-template-columns:1fr;gap:20px;align-items:start}
+  .big{text-align:left}
+  .head{flex-direction:column;gap:4px}
+  .head p{text-align:left}
+  .rrow{grid-template-columns:minmax(96px,1fr) minmax(0,1.3fr) 80px;gap:9px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<div class="hero">
+  <div>
+    <h1>Latent Ledger</h1>
+    <p>Signed, replay-verifiable latent messages between LLM agents. Other work authenticates the
+      <em>transport</em> of hidden states and KV caches. This verifies the <em>computation</em> that
+      produced them: an auditor re-executes the sender's model and checks every vector it emitted.
+      Plain C on llama.cpp, Qwen2.5-1.5B on a 2013 Mac Pro.</p>
+    <p class="links"><a href="paper">Technical report →</a> &nbsp;·&nbsp;
+      <a href="https://github.com/sellasiyer/latent-ledger">Source on GitHub →</a></p>
+  </div>
+  <div class="big">
+    <div class="n">0.05<span class="u">%</span></div>
+    <div class="c">smallest distributed tampering caught<br>cross-backend · 0 / 50 false alarms</div>
+  </div>
+</div>
+
+<ul class="strip">
+  <li><b>2,000/2,000</b><span>steps bit-exact, same backend</span></li>
+  <li><b>~3 ms</b><span>hash + sign per message</span></li>
+  <li><b>3.26 MB</b><span>message, 40 latent steps</span></li>
+  <li><b>512 B</b><span>fixed signed header</span></li>
+  <li><b>14 / 14</b><span>attack checks as expected</span></li>
+  <li><b>87%</b><span>hidden facts sent via latents</span></li>
+</ul>
+
+<!-- ───────────── lifecycle ───────────── -->
+<section>
+  <div class="head">
+    <h2>Message lifecycle</h2>
+    <p>hover a component · particles follow one message</p>
+  </div>
+  <p class="lede">Agent A reads the problem and thinks in latent steps without writing text. Its KV cache,
+    with the problem text removed, becomes the payload Agent B consumes. Every message is hashed,
+    signed and chained into an append-only ledger. Two independent checks read the ledger: a transport
+    verifier that needs no model, and a replay auditor that re-runs the computation.</p>
+  <div class="scroll"><svg id="flow" viewBox="0 0 1140 400" role="img"
+    aria-label="Lifecycle of a latent message from sender through ledger to receiver, transport verifier and replay auditors."></svg></div>
+  <div class="detail" id="fdet" aria-live="polite"></div>
+</section>
+
+<!-- ───────────── wire format ───────────── -->
+<section>
+  <div class="head">
+    <h2>Wire format v2</h2>
+    <p>top bar to scale · header zoomed · hover a field</p>
+  </div>
+  <p class="lede">The 512-byte header commits to everything: who sent it, which model file, which exact
+    input tokens, the previous message from the same sender, and the hashes of the transcript and the
+    payload. The signature covers the header, so a message's id (the hash of its header) commits to the
+    whole message.</p>
+  <div class="scroll"><svg id="msg" viewBox="0 0 1140 266" role="img"
+    aria-label="Message layout to scale, with the 512-byte header expanded into its fields."></svg></div>
+  <div class="detail" id="mdet" aria-live="polite"></div>
+</section>
+
+<!-- ───────────── audit ───────────── -->
+<section>
+  <div class="head">
+    <h2>Where the lie lives</h2>
+    <p>40 latent steps · liar adds 1% from step 10 · playhead = auditor replay</p>
+  </div>
+  <p class="lede">An auditor replays the sender's model on the committed inputs and feeds the sender's own
+    vectors back in. A TOPLOC-style check on hidden states passes the liar: every hidden state is
+    consistent with the vectors it was fed. The lie sits in the <em>emission</em>, the step that turns
+    the model's output into the next transmitted vector. Recomputing that step exposes it.</p>
+  <div class="scroll"><svg id="audit" viewBox="0 0 1140 286" role="img"
+    aria-label="Step-by-step replay of an honest and a lying sender; hidden-state checks pass both, emission checks fail the liar from step 10."></svg></div>
+  <div class="ctl">
+    <button id="play">Pause</button>
+    <div class="rng"><label for="spd">Playback</label>
+      <input type="range" id="spd" min=".3" max="3" step=".05" value="1"></div>
+    <span class="note">measured: liar flagged on exactly the 300 tampered steps of 400</span>
+  </div>
+</section>
+
+<!-- ───────────── margins ───────────── -->
+<section>
+  <div class="head">
+    <h2>Detection margins</h2>
+    <p>log scale · relative error · D700 → CPU auditor · 50 honest + 20 per liar</p>
+  </div>
+  <p class="lede">Cross-backend drift is real but heavy-tailed: most honest steps sit near 10⁻⁵, a few
+    near-ties reach 3×10⁻³. A liar's error is steady across every step it touches. So the median test
+    sees tenfold smaller tampering than the per-step test. On the sender's own backend, replay is
+    bit-exact and any change is caught.</p>
+  <div class="scroll"><svg id="margin" viewBox="0 0 1140 256" role="img"
+    aria-label="For each test, the worst honest error, the threshold, and the smallest caught liar on a log scale."></svg></div>
+</section>
+
+<!-- ───────────── cost ───────────── -->
+<section>
+  <div class="head">
+    <h2>What it costs</h2>
+    <p>same scale · milliseconds per 40-step message</p>
+  </div>
+  <p class="lede">Signing is a rounding error next to the computation it protects. An audit costs one
+    re-execution, which is why it is meant to be sampled, asynchronous, or post-hoc rather than inline.</p>
+  <div class="race">
+    <div class="rrow"><span class="k">BLAKE3 + Ed25519 sign</span>
+      <span class="rtrack"><span class="rbar" data-ms="3"></span></span><span class="rval">~3 ms</span></div>
+    <div class="rrow"><span class="k">Sender: prompt + 40 latent steps</span>
+      <span class="rtrack"><span class="rbar" data-ms="1650"></span></span><span class="rval">~1.6 s</span></div>
+    <div class="rrow"><span class="k">Audit replay on D700 (exact)</span>
+      <span class="rtrack"><span class="rbar" data-ms="1700"></span></span><span class="rval">~1.7 s</span></div>
+    <div class="rrow"><span class="k">Audit replay on CPU (tolerant)</span>
+      <span class="rtrack"><span class="rbar" data-ms="4200"></span></span><span class="rval">~4.2 s</span></div>
+  </div>
+
+  <table>
+    <thead><tr><th>Attack (14 checks, 5 messages each)</th><th>nl_verify · transport</th><th>nl_audit · computation</th></tr></thead>
+    <tbody>
+      <tr><td>Honest ledger</td><td class="pass">OK</td><td class="pass">D700: PASS exact · CPU: PASS tolerant</td></tr>
+      <tr><td>Byte flipped in transit</td><td class="fail">FAIL · hash</td><td class="na">n/a</td></tr>
+      <tr><td>Message dropped or replayed</td><td class="fail">FAIL · chain</td><td class="na">n/a</td></tr>
+      <tr><td>Impersonating another agent</td><td class="fail">FAIL · identity</td><td class="na">n/a</td></tr>
+      <tr><td>Auditor handed doctored inputs</td><td class="na">n/a</td><td class="fail">FAIL · input commitment</td></tr>
+      <tr><td><strong>Liar with valid key: tampered emission</strong></td><td class="pass">OK (valid signature)</td><td class="fail">FAIL · 30/40 steps from step 10</td></tr>
+      <tr><td><strong>Liar with valid key: poisoned KV payload</strong></td><td class="pass">OK (valid signature)</td><td class="fail">FAIL · payload error 0.99</td></tr>
+    </tbody>
+  </table>
+
+  <div class="finding">
+    <p><strong>A signature proves who sent a message, not that it was honestly computed.</strong> Both
+      honest-key liars pass transport verification with valid signatures. Only re-executing the
+      computation catches them: the emission check for tampered vectors, the payload rebuild for a
+      poisoned KV cache.</p>
+    <p>Re-executing the inference alone is not enough either. The emission liar passes hidden-state
+      checks at honest error levels. Latent messages need the emission transcript in the message, so the
+      auditor can re-check the step where the lie lives.</p>
+  </div>
+  <div class="finding warn">
+    <p><strong>The honest limit.</strong> Across backends, a liar who touches only 1–15 of 40 steps,
+      each by 0.03–0.5%, can slip under the tolerant tier. An auditor on the sender's own backend
+      catches any change. Replay proves honest computation from committed inputs; it cannot tell you the
+      inputs were benign.</p>
+  </div>
+</section>
+
+<footer>
+  Figures from the <a href="paper">technical report</a>, December 2026: Qwen2.5-1.5B-Instruct F16,
+  llama.cpp 279ba5e94, Mac Pro (Late 2013) with 2× FirePro D700 (Vulkan) and a Xeon E5-2697 v2.
+  Sender on one D700; auditors on the other D700 and on the CPU.<br>
+  <strong>Sella Iyer</strong> · <a href="https://linkedin.com/in/sella-iyer">LinkedIn</a> ·
+  <a href="https://github.com/sellasiyer">GitHub</a>
+</footer>
+
+</div>
+
+<script>
+const NS="http://www.w3.org/2000/svg";
+const cv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function mk(t,a,txt){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;return e}
+const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ═══ lifecycle ═══ */
+const OFF=34;
+const FN=[
+ {id:"in", x:20, y:40, w:150,h:44,n:"Inputs",s:"problem + prompt tokens",
+  d:"The exact token ids Agent A reads. The message carries only their commitment (BLAKE3 over a domain tag, the tokens and any parent message ids); the tokens themselves reach the auditor over a trusted path.",m:"input_commit · 32 B in the header"},
+ {id:"lat",x:212,y:40,w:160,h:44,n:"Latent steps",s:"soft-token emission",
+  d:"A thinks without writing text. Each step feeds back the probability-weighted mix of the input embeddings of its top-50 next-token candidates. These vectors form the emission transcript. Raw hidden states broke the 1.5B model; the soft-token mix stays inside the space of real embeddings.",m:"40–200 steps · ~1 token of compute each"},
+ {id:"strip",x:212,y:112,w:160,h:44,n:"kvlat strip",s:"remove problem-text span",
+  d:"Before export, the KV entries covering only the problem text are deleted. The scaffold (system prompt, role markers) stays, because deleting position 0 destroyed the receiver's attention. Whatever B learns about the problem must have travelled through the latent steps.",m:"llama_memory_seq_rm on the exact token span"},
+ {id:"sign",x:414,y:76,w:150,h:44,n:"Hash + sign",s:"BLAKE3 · Ed25519",
+  d:"Hashes the transcript and payload into the header, links prev_id to the sender's previous message, and signs a domain-separated digest. Vendored Monocypher and BLAKE3, checked against RFC 8032 and the official test vectors.",m:"2.7–4.7 ms for a 3.26 MB message"},
+ {id:"led",x:606,y:76,w:160,h:44,n:"Ledger",s:"append-only · hash-chained",
+  d:"Messages are appended as length-prefixed records. Each sender's messages form a chain: seq increments by one and prev_id names the previous message's id, so drops, reorders and replays are detectable.",m:"nl_ledger_append / nl_ledger_next"},
+ {id:"B",  x:820,y:8,  w:170,h:44,n:"Agent B (receiver)",s:"consumes the KV payload",
+  d:"B imports the latent steps' KV and continues with its own turn. In the split-information task B sees only the final question; the latent channel lifted it from 7% to 53% accuracy and carried 87% of the hidden numbers.",m:"split task · 30 problems · p ≈ 1.2e-4 vs B alone"},
+ {id:"ver",x:820,y:76, w:170,h:44,n:"nl_verify",s:"transport tier · no model",
+  d:"Checks structure, section hashes, the Ed25519 signature and each sender's chain. Catches bytes changed in transit, dropped or replayed messages, and impersonation. Cannot catch a sender that signs content it never honestly computed.",m:"cost ≈ hashing the message"},
+ {id:"aex",x:820,y:144,w:170,h:44,n:"nl_audit · D700",s:"exact tier · same backend",
+  d:"Re-executes the model on the committed inputs, teacher-forced with the transcript, and compares every recomputed vector and the rebuilt payload bit for bit. Same-backend replay was bit-exact on all 2,000 honest steps and 50 payloads, so any change is caught.",m:"~1.7 s per message"},
+ {id:"atl",x:820,y:212,w:170,h:44,n:"nl_audit · CPU",s:"tolerant tier · other backend",
+  d:"Same replay on different hardware. Floating-point drift is small but real, so a combined rule applies: any step > 5e-3, median step > 2e-4, more than 15 steps > 3e-4, or payload error > 1e-4. Zero false alarms on 50 honest messages.",m:"~4.2 s per message"}
+];
+const FE=[["in","lat"],["lat","strip"],["lat","sign"],["strip","sign"],["sign","led"],
+  ["led","B"],["led","ver"],["led","aex"],["led","atl"],["in","aex","d"],["in","atl","d"]];
+const FPATH=["in","lat","sign","led"], FOUT=["B","ver","aex","atl"];
+const FNd=id=>FN.find(n=>n.id===id);
+function edgePts(a,b){
+  const A=FNd(a),B=FNd(b);
+  if(a==="lat"&&b==="strip")return[A.x+A.w/2,OFF+A.y+A.h,B.x+B.w/2,OFF+B.y];
+  if(b==="aex"||b==="atl"){ if(a==="in")return[A.x+A.w/2,OFF+A.y+A.h,B.x,OFF+B.y+B.h/2]; }
+  return[A.x+A.w,OFF+A.y+A.h/2,B.x,OFF+B.y+B.h/2];
+}
+function drawFlow(){
+  const s=document.getElementById("flow");s.innerHTML="";
+  s.appendChild(mk("rect",{x:196,y:OFF+18,width:192,height:156,rx:5,class:"grp"}));
+  s.appendChild(mk("text",{x:200,y:OFF+10,class:"gl"},"Agent A (sender) · D700 #1"));
+  s.appendChild(mk("text",{x:806,y:OFF-6,class:"gl"},"Readers of the ledger"));
+  s.appendChild(mk("text",{x:20,y:OFF+10,class:"gl"},"Committed inputs"));
+  FE.forEach(([a,b,d])=>{
+    let [x1,y1,x2,y2]=edgePts(a,b);
+    let p;
+    if(d){ // inputs → auditors: route below
+      const yb=OFF+300;
+      p=`M${x1} ${y1} C${x1} ${yb} ${x2-120} ${yb} ${x2} ${y2}`;
+    } else if(a==="lat"&&b==="strip"){ p=`M${x1} ${y1} L${x2} ${y2}`; }
+    else { const mid=(x1+x2)/2; p=`M${x1} ${y1} C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`; }
+    s.appendChild(mk("path",{d:p,class:d?"wire-d":"wire"}));
+  });
+  const lab=mk("text",{x:330,y:OFF+322,class:"sub"},"dashed: inputs reach the auditor over a trusted path; the ledger carries only their commitment");
+  s.appendChild(lab);
+  FN.forEach((n,i)=>{
+    const G=mk("g",{class:"hit fnode",tabindex:"0",role:"button","aria-label":n.n});
+    G.dataset.i=i;
+    const hot=(n.id==="aex"||n.id==="atl");
+    G.appendChild(mk("rect",{x:n.x,y:OFF+n.y,width:n.w,height:n.h,rx:3,class:"box",
+      ...(hot?{stroke:cv("--cool"),"stroke-width":1.5}:{})}));
+    G.appendChild(mk("text",{x:n.x+10,y:OFF+n.y+19,class:"lbl"},n.n));
+    G.appendChild(mk("text",{x:n.x+10,y:OFF+n.y+33,class:"sub"},n.s));
+    const pick=()=>fsel(i);
+    G.addEventListener("mouseenter",pick);G.addEventListener("focus",pick);G.addEventListener("click",pick);
+    s.appendChild(G);
+  });
+  s.appendChild(mk("g",{id:"fdots"}));
+  s.onmouseleave=()=>document.querySelectorAll("#flow .fnode").forEach(g=>g.classList.remove("dim"));
+}
+function fsel(i,quiet){
+  const n=FN[i],d=document.getElementById("fdet");
+  d.style.borderLeftColor=(n.id==="aex"||n.id==="atl")?cv("--cool"):cv("--rail");
+  d.innerHTML=`<h3>${n.n}</h3><p class="m">${n.m}</p><p>${n.d}</p>`;
+  document.querySelectorAll("#flow .fnode").forEach(g=>g.classList.toggle("dim",!quiet&&+g.dataset.i!==i));
+}
+
+/* ═══ wire format ═══ */
+const TOTAL=3260000, HDR=512, TRN=245760, PAY=TOTAL-HDR-TRN;
+const FIELDS=[
+ {n:"fixed fields",b:128,d:"magic, version, message type, dtype, sequence number, timestamp, section lengths, n_embd and n_steps, the soft-token parameters (top-k, temperature), the prompt style, the input token count, and the stripped KV span. Plus reserved space for later versions."},
+ {n:"agent_id",b:32,d:"The sender's Ed25519 public key. The verifier checks the signature against it, and can pin it to a known identity with --expect-key."},
+ {n:"model_id",b:32,d:"BLAKE3 of the sender's model file (3.4 GB GGUF, hashed in about 3 s). The auditor refuses to replay on a different file."},
+ {n:"prev_id",b:32,d:"The id of the sender's previous message: the per-sender hash chain. Together with seq it exposes dropped, reordered and replayed messages."},
+ {n:"input_commit",b:32,d:"BLAKE3 over a domain tag, the exact input token ids, and parent message ids. A sender cannot lie about what it read, and an auditor handed doctored inputs fails here."},
+ {n:"transcript_hash",b:32,d:"BLAKE3 of the emission transcript: every latent vector the sender produced (40 × 1,536 floats ≈ 0.25 MB). The auditor re-checks each vector against honest recomputation."},
+ {n:"payload_hash",b:32,d:"BLAKE3 of the payload the receiver consumes: the KV entries of the latent steps with the problem text removed (≈ 3.0 MB at 40 steps on the 1.5B model)."},
+ {n:"reserved",b:128,d:"Reserved commitments for future versions, for example a backend identifier so auditors can choose the exact tier automatically."},
+ {n:"sig",b:64,d:"Ed25519 signature over a domain-separated BLAKE3 digest of the header (with this field zeroed) and the parent ids. The message id is the BLAKE3 of the full header, so it commits to every section."}
+];
+const MX0=60,MX1=1080,MW=MX1-MX0;
+function drawMsg(){
+  const s=document.getElementById("msg");s.innerHTML="";
+  const y0=34,h0=30;
+  const hw=Math.max(4,HDR/TOTAL*MW), tw=TRN/TOTAL*MW, pw=MW-hw-tw;
+  s.appendChild(mk("text",{x:MX0,y:y0-12,class:"gl"},"whole message · 3.26 MB · to scale"));
+  s.appendChild(mk("rect",{x:MX0,y:y0,width:hw,height:h0,fill:cv("--warm")}));
+  s.appendChild(mk("rect",{x:MX0+hw,y:y0,width:tw,height:h0,fill:cv("--cool"),opacity:.55}));
+  s.appendChild(mk("rect",{x:MX0+hw+tw,y:y0,width:pw,height:h0,fill:cv("--spark"),opacity:.28}));
+  s.appendChild(mk("text",{x:MX0+hw+tw/2,y:y0+h0+15,"text-anchor":"middle",class:"cap"},"transcript 0.25 MB"));
+  s.appendChild(mk("text",{x:MX0+hw+tw+pw/2,y:y0+h0+15,"text-anchor":"middle",class:"cap"},"KV payload ≈ 3.0 MB (what Agent B consumes)"));
+  s.appendChild(mk("text",{x:MX0+hw+tw+8,y:y0+19,class:"tick t-mono",id:"hlab"},""));
+  // zoom wedge
+  const y1=128,h1=40;
+  s.appendChild(mk("path",{d:`M${MX0} ${y0+h0} L${MX0} ${y1} M${MX0+hw} ${y0+h0} L${MX1} ${y1}`,class:"wire-d"}));
+  s.appendChild(mk("text",{x:MX0,y:y1-10,class:"gl"},"header · 512 B · zoomed"));
+  let x=MX0; const sc=MW/HDR;
+  FIELDS.forEach((f,i)=>{
+    const w=f.b*sc, G=mk("g",{class:"hit fld",tabindex:"0",role:"button","aria-label":f.n});
+    G.dataset.i=i;
+    const fill=f.n==="sig"?cv("--warm"):(f.n==="reserved"||f.n==="fixed fields")?cv("--rail"):cv("--cool");
+    G.appendChild(mk("rect",{x:x+1,y:y1,width:w-2,height:h1,rx:2,fill,opacity:f.n==="sig"?.85:.45}));
+    const dy=(f.b===32&&i%2===0)?28:0;
+    if(dy)G.appendChild(mk("line",{x1:x+w/2,y1:y1+h1+3,x2:x+w/2,y2:y1+h1+dy+5,stroke:cv("--rule")}));
+    G.appendChild(mk("text",{x:x+w/2,y:y1+h1+16+dy,"text-anchor":"middle",class:"cap"},f.n));
+    G.appendChild(mk("text",{x:x+w/2,y:y1+h1+29+dy,"text-anchor":"middle",class:"tick t-mono"},f.b+" B"));
+    f.cx=x+w/2;f.x=x;f.w=w;
+    const pick=()=>msel(i);
+    G.addEventListener("mouseenter",pick);G.addEventListener("focus",pick);G.addEventListener("click",pick);
+    s.appendChild(G); x+=w;
+  });
+  s.appendChild(mk("text",{x:MX0,y:y1+h1+80,class:"sub"},
+    "particles: section bytes → their hashes in the header → digest → signature"));
+  s.appendChild(mk("g",{id:"mdots"}));
+  s.onmouseleave=()=>document.querySelectorAll("#msg .fld").forEach(g=>g.classList.remove("dim"));
+}
+function msel(i,quiet){
+  const f=FIELDS[i],d=document.getElementById("mdet");
+  d.style.borderLeftColor=f.n==="sig"?cv("--warm"):cv("--cool");
+  d.innerHTML=`<h3>${f.n}</h3><p class="m">${f.b} bytes of the 512-byte header</p><p>${f.d}</p>`;
+  document.querySelectorAll("#msg .fld").forEach(g=>g.classList.toggle("dim",!quiet&&+g.dataset.i!==i));
+}
+
+/* ═══ audit replay ═══ */
+const NS_=40, TAMPER=10, AX0=250, AX1=1090, CW=(AX1-AX0)/NS_;
+const ROWS=[
+ {sc:"Honest sender",lane:"hidden-state check (TOPLOC-style)",fail:()=>false,y:56},
+ {sc:"",lane:"emission re-check",fail:()=>false,y:84},
+ {sc:"Liar · valid key · +1% from step 10",lane:"hidden-state check (TOPLOC-style)",fail:()=>false,y:156},
+ {sc:"",lane:"emission re-check",fail:t=>t>=TAMPER,y:184}
+];
+function drawAudit(){
+  const s=document.getElementById("audit");s.innerHTML="";
+  for(let t=0;t<=NS_;t+=5){
+    s.appendChild(mk("text",{x:AX0+t*CW,y:24,"text-anchor":"middle",class:"tick t-mono"},t));
+  }
+  s.appendChild(mk("text",{x:AX0-8,y:24,"text-anchor":"end",class:"tick"},"latent step"));
+  ROWS.forEach((r,ri)=>{
+    if(r.sc) s.appendChild(mk("text",{x:20,y:r.y-10,class:"lbl"},r.sc));
+    s.appendChild(mk("text",{x:AX0-10,y:r.y+15,"text-anchor":"end",class:"cap"},r.lane));
+    const G=mk("g",{id:"row"+ri});
+    for(let t=0;t<NS_;t++) G.appendChild(mk("rect",{x:AX0+t*CW+1,y:r.y+2,width:CW-2,height:20,rx:2,
+      fill:cv("--sunk"),"data-t":t}));
+    s.appendChild(G);
+  });
+  s.appendChild(mk("line",{x1:AX0+TAMPER*CW,y1:140,x2:AX0+TAMPER*CW,y2:214,stroke:cv("--warm"),
+    "stroke-width":1.4,"stroke-dasharray":"4 3"}));
+  s.appendChild(mk("text",{x:AX0+TAMPER*CW+6,y:228,class:"tick",fill:cv("--warm")},"tampering starts"));
+  s.appendChild(mk("text",{x:20,y:252,class:"sub"},
+    "green = matches honest recomputation · red = flagged · hidden states pass the liar because they are consistent with the vectors fed in"));
+  s.appendChild(mk("text",{x:20,y:268,class:"sub"},
+    "measured (10 problems × 40 steps, CPU auditor): liar's hidden-state error 1.2e-4, same as honest; emission error ~1e-2 on exactly the 300 tampered steps"));
+  s.appendChild(mk("text",{id:"vh",x:AX1,y:122,"text-anchor":"end",class:"lbl"},""));
+  s.appendChild(mk("text",{id:"vl",x:AX1,y:222,"text-anchor":"end",class:"lbl"},""));
+  s.appendChild(mk("line",{id:"ah",x1:AX0,y1:36,x2:AX0,y2:214,stroke:cv("--spark"),"stroke-width":1.6}));
+}
+function paintAudit(step){
+  ROWS.forEach((r,ri)=>{
+    const g=document.getElementById("row"+ri); if(!g)return;
+    [...g.children].forEach(c=>{
+      const t=+c.dataset.t;
+      c.setAttribute("fill", t<step ? (r.fail(t)?cv("--loss"):cv("--ok")) : cv("--sunk"));
+      c.setAttribute("opacity", t<step ? .8 : 1);
+    });
+  });
+  const done=step>=NS_;
+  const vh=document.getElementById("vh"),vl=document.getElementById("vl");
+  if(vh){vh.textContent=done?"PASS":""; vh.setAttribute("fill",cv("--ok"));}
+  if(vl){vl.textContent=step>TAMPER?"FAIL · emission":""; vl.setAttribute("fill",cv("--loss"));}
+}
+
+/* ═══ margins ═══ */
+const LMIN=-6,LMAX=-1,GX0=250,GX1=1090;
+const gx=v=>GX0+(Math.log10(v)-LMIN)/(LMAX-LMIN)*(GX1-GX0);
+const MR=[
+ {k:"Emission · per-step test",h:2.95e-3,t:5e-3,l:1e-2,ll:"liar 1%"},
+ {k:"Emission · median test",h:8.8e-5,t:2e-4,l:5e-4,ll:"liar 0.05%"},
+ {k:"KV payload test",h:3.43e-5,t:1e-4,l:5.99e-4,ll:"liar 0.1%"},
+];
+function drawMargin(){
+  const s=document.getElementById("margin");s.innerHTML="";
+  for(let e=LMIN;e<=LMAX;e++){
+    s.appendChild(mk("line",{x1:gx(10**e),y1:30,x2:gx(10**e),y2:236,stroke:cv("--rule"),"stroke-width":1}));
+    s.appendChild(mk("text",{x:gx(10**e),y:22,"text-anchor":"middle",class:"tick t-mono"},"1e"+e));
+  }
+  MR.forEach((r,i)=>{
+    const y=56+i*64;
+    s.appendChild(mk("text",{x:20,y:y+4,class:"lbl"},r.k));
+    s.appendChild(mk("line",{x1:GX0,y1:y,x2:GX1,y2:y,stroke:cv("--rail"),"stroke-width":1}));
+    // margin band honest → liar
+    s.appendChild(mk("rect",{class:"band",x:gx(r.h),y:y-7,width:0,height:14,fill:cv("--cool"),opacity:.14,"data-w":gx(r.l)-gx(r.h)}));
+    s.appendChild(mk("line",{x1:gx(r.t),y1:y-14,x2:gx(r.t),y2:y+14,stroke:cv("--warm"),"stroke-width":2}));
+    s.appendChild(mk("text",{x:gx(r.t),y:y-18,"text-anchor":"middle",class:"tick t-mono halo",fill:cv("--warm")},"threshold "+r.t.toExponential(0)));
+    s.appendChild(mk("circle",{class:"md",cx:GX0,cy:y,r:5,fill:cv("--ink3"),"data-x":gx(r.h)}));
+    s.appendChild(mk("text",{x:gx(r.h)-8,y:y+4,"text-anchor":"end",class:"tick halo"},"worst honest "+r.h.toExponential(1)));
+    s.appendChild(mk("circle",{class:"md",cx:GX0,cy:y,r:5,fill:cv("--loss"),"data-x":gx(r.l)}));
+    s.appendChild(mk("text",{x:gx(r.l)+9,y:y+4,class:"tick halo",fill:cv("--loss")},r.ll));
+  });
+  const y=56+3*64;
+  s.appendChild(mk("text",{x:20,y:y+4,class:"lbl"},"Same backend · exact test"));
+  s.appendChild(mk("text",{x:GX0+6,y:y+4,class:"cap halo"},"honest error = 0 on 2,000/2,000 steps and 50/50 payloads → any change, down to one bit, is caught"));
+}
+function animMargin(){
+  document.querySelectorAll("#margin .md").forEach(c=>{
+    const x=+c.dataset.x; if(reduce){c.setAttribute("cx",x);return}
+    let t0=null; const x0=GX0;
+    const step=ts=>{ if(t0==null)t0=ts; const k=Math.min((ts-t0)/1100,1), e=1-Math.pow(1-k,3);
+      c.setAttribute("cx",(x0+(x-x0)*e).toFixed(1)); if(k<1)requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  });
+  document.querySelectorAll("#margin .band").forEach(b=>b.setAttribute("width",b.dataset.w));
+}
+
+/* ═══ cost bars ═══ */
+function bars(){
+  const MAXMS=4200;
+  document.querySelectorAll(".rbar").forEach((b,i)=>{
+    const ms=+b.dataset.ms;
+    b.style.background=[cv("--warm"),cv("--spark"),cv("--cool"),cv("--cool")][i];
+    b.style.opacity=i===3?.6:.85;
+    b.style.width=Math.max(ms/MAXMS*100,.25)+"%";
+  });
+}
+
+/* ═══ animation loop ═══ */
+let play=1,spd=1,last=0,fsp=0,fparts=[],mph=0,astep=0,apause=0;
+const MSG_PATHS=()=>{ // section → hash field → sig
+  const y0=34+15,y1=128+20;
+  const tr=FIELDS.find(f=>f.n==="transcript_hash"),pl=FIELDS.find(f=>f.n==="payload_hash"),sg=FIELDS.find(f=>f.n==="sig");
+  const hw=Math.max(4,HDR/TOTAL*MW), tw=TRN/TOTAL*MW;
+  return [
+    [[MX0+hw+tw/2,y0],[tr.cx,y1],[sg.cx,y1]],
+    [[MX0+hw+tw+(MW-hw-tw)/2,y0],[pl.cx,y1],[sg.cx,y1]]
+  ];
+};
+function frame(now){
+  if(!last)last=now;
+  const dt=Math.min(now-last,60);last=now;
+  if(play){
+    // lifecycle particles: path in→lat→sign→led, then fan out to 4 readers
+    fsp+=dt*spd; if(fsp>700){fsp=0;fparts.push({seg:0,p:0,out:Math.floor(Math.random()*4)})}
+    fparts.forEach(q=>{q.p+=(dt/650)*spd; while(q.p>=1&&q.seg<FPATH.length-1){q.p-=1;q.seg++}});
+    fparts=fparts.filter(q=>!(q.seg>=FPATH.length-1&&q.p>=1));
+    // message particles
+    mph=(mph+(dt/2600)*spd)%1;
+    // audit replay
+    if(apause>0){apause-=dt*spd; if(apause<=0){astep=0}}
+    else { astep+=(dt/110)*spd; if(astep>=NS_){astep=NS_;apause=1600} }
+  }
+  // draw lifecycle dots
+  const L=document.getElementById("fdots");
+  if(L){L.innerHTML="";fparts.forEach(q=>{
+    let a,b;
+    if(q.seg<FPATH.length-1){a=FPATH[q.seg];b=FPATH[q.seg+1]}else{a="led";b=FOUT[q.out]}
+    const [x1,y1,x2,y2]=edgePts(a,b), e=Math.min(q.p,1);
+    const mid=(x1+x2)/2, u=1-e;
+    // cubic bezier with control points (mid,y1),(mid,y2)
+    const x=u*u*u*x1+3*u*u*e*mid+3*u*e*e*mid+e*e*e*x2, y=u*u*u*y1+3*u*u*e*y1+3*u*e*e*y2+e*e*e*y2;
+    L.appendChild(mk("circle",{cx:x.toFixed(1),cy:y.toFixed(1),r:3.2,fill:cv("--spark"),opacity:.9}));
+  })}
+  // message dots
+  const M=document.getElementById("mdots");
+  if(M){M.innerHTML="";MSG_PATHS().forEach((pts,k)=>{
+    const ph=(mph+k*.5)%1, seg=ph<.6?0:1, e=seg===0?ph/.6:(ph-.6)/.4;
+    const [a,b]=[pts[seg],pts[seg+1]];
+    M.appendChild(mk("circle",{cx:(a[0]+(b[0]-a[0])*e).toFixed(1),cy:(a[1]+(b[1]-a[1])*e).toFixed(1),
+      r:3.2,fill:seg?cv("--warm"):cv("--spark"),opacity:.9}));
+  })}
+  // audit
+  const st=Math.floor(astep);
+  paintAudit(st);
+  const H=document.getElementById("ah");
+  if(H){const x=AX0+Math.min(astep,NS_)*CW;H.setAttribute("x1",x);H.setAttribute("x2",x)}
+  requestAnimationFrame(frame);
+}
+
+/* ═══ controls + boot ═══ */
+const btn=document.getElementById("play");
+btn.onclick=()=>{play=!play;btn.textContent=play?"Pause":"Play"};
+document.getElementById("spd").oninput=e=>{spd=+e.target.value};
+function boot(){drawFlow();drawMsg();drawAudit();drawMargin();bars();fsel(1,1);msel(4,1);paintAudit(0);}
+boot();
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){animMargin();io.disconnect()}}),{threshold:.3});
+io.observe(document.getElementById("margin"));
+if(reduce){play=0;btn.textContent="Play";astep=NS_;animMargin()}
+requestAnimationFrame(frame);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{boot();animMargin()});
+</script>
+</body>
+</html>

@@ -5,7 +5,7 @@ title: "Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Age
 # Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents
 
 **Sella Iyer** · independent · December 2026 · Technical report v0.1
-Code and data: [github.com/sellasiyer/latent-ledger](https://github.com/sellasiyer/latent-ledger)
+Code and data: [github.com/sellasiyer/latent-ledger](https://github.com/sellasiyer/latent-ledger) · [Animated architecture diagram](./)
 
 ---
 
