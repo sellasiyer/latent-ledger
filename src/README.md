@@ -84,6 +84,7 @@ git pull && make && make test        # 66 unit checks
 ./m7_test.sh                         # ~15 min: inspector by replay and fast mode, self-test, flags, density
 ./m8_sweep.sh                        # ~45 min: per-layer KV calibration and the single-layer liar table
 ./m8_sweep.sh ~/src/llama.cpp/models/q15-f16.gguf ~/src/llama.cpp/models/<3B>.gguf   # optional: + the larger model (~30 min more)
+./m8_recal.sh m8_<timestamp>         # ~12 min, CPU: re-judge an M8 run under several calibration methods, no re-sending
 ```
 
 ### M6: batched agents (`--batch`, `nl_batch.h`)
@@ -92,7 +93,22 @@ git pull && make && make test        # 66 unit checks
 
 **Batch invariance** is the open question: does one sequence's result depend on what else is in the pass? `nl_audit --regroup reverse` (same members, rows reversed) and `--regroup alone` (each message in a pass of copies of itself) measure it; `m6_test.sh` also compares batched messages with unbatched ones for the same problems.
 
-Test bed (CPU, tiny random model): batched messages replay bit-exactly; reversed and alone replays are bit-identical (10/10); batched transcripts and payloads are byte-identical to the unbatched sender's for the same problems (10/10); a batched liar fails strict replay 8/8; Agent B consumes batched messages from the ring. No throughput gain on 2 vCPUs with a tiny model (expected; the gain is a GPU question, which `m6_test.sh` step 1 measures at B = 4, 8, 16).
+**Mac Pro results (Dec 10, 2026; Qwen2.5-1.5B F16, sender on Vulkan1; `m6_test.sh`).**
+
+| sender, 32 problems × 40 latent steps | messages/s | speed-up |
+|---|---|---|
+| unbatched | 0.61 | 1.0× |
+| batch 4 | 1.17 | 1.9× |
+| **batch 8** | **1.29** | **2.1×** |
+| batch 16 | 1.17 | 1.9× |
+
+The gain flattens at 8 because only the latent steps are batched: prompts are still prefilled one sequence at a time, and each message is exported, converted and signed in turn.
+
+- **Exact replay:** the batch-8 ledger passes 32/32 strict exact on Vulkan0 in the committed composition; the CPU auditor passes it 32/32 under the tolerant rules; a batched liar (10/40 steps at 0.2%) fails 32/32.
+- **Batch invariance, finding:** on Vulkan, a message's bits do **not** depend on what else is in the pass or on row order (`--regroup reverse` 32/32 and `--regroup alone` 32/32 bit-identical), but they **do** depend on the shape of the pass: batched messages are bit-identical to unbatched ones for 0/32 problems. That is why each message commits to its batch size and an auditor pads missing members with copies: the number of rows matters, their content does not.
+- **Accuracy:** Agent B over the ring with a batch-8 sender, 30 split-task problems × 200 steps: 14/30 correct and 64/78 hidden facts, against 16/30 and 68/78 unbatched. The bits differ (shape), so greedy answers can flip; a 2-problem difference on 30 is within noise.
+
+Test bed (CPU, tiny random model): the same checks pass, and there batched and unbatched messages are byte-identical too.
 
 ### M7: soft-token inspector (`nl_inspect`)
 
@@ -103,7 +119,19 @@ Replay proves a message was honestly computed; it cannot say whether its content
 - Output: the **gist** (the top token of every step, concatenated: the "silent text"), the first steps' mixtures, entropy per step and tokens in play (exp H), `--deny words.txt` content flags (matched against the gist and every step's top tokens; exit code 3 if flagged), and `--json` per message.
 - `--selftest N` checks the fast decoder on known mixtures of real embedding rows.
 
-Test bed: replay mode reproduces every honest transcript bit for bit and marks a tampered one; the deny list flags exactly the messages containing the term; the self-test recovers the top token of 200/200 concentrated mixtures (whole support 36%, 128-dimensional embeddings). Fast mode agrees poorly with replay on the random test model (6%), whose mixtures are nearly uniform over 50 tokens (3.9 nats); real soft tokens are 0.2–0.9 nats in 1,536 dimensions, so `m7_test.sh` measures the real agreement.
+**Mac Pro results (Dec 10, 2026; Qwen2.5-1.5B F16; `m7_test.sh`).** A 40-step latent message, read back by replay:
+
+```
+gist: "To solve this problem we need step the steps:\n\n1. Calculate the total number of eggs laid per day:
+       16 eggs/dayday\n2. Subtract the eggs eaten for breakfast: 1"
+```
+
+- The silent channel **reads as the sender's reasoning, token by token**; each latent step carries about one token (0.63 nats per step at 40 steps, about 1.9 tokens in play; 0.46 at 120 steps, 0.51 at 200).
+- **Fast mode**, from the transmitted vectors alone (no inputs, no forward pass), agrees with exact replay on the top token for **399/400 steps (99.8%)**, and on 100% within its top 3. Self-test on known mixtures of 1,536-dimensional embeddings: top token 200/200.
+- **Content flags:** a deny-list term from the gists ("calculate") flags 9/10 messages; an unrelated term flags 0.
+- **Tampering:** an emission liar shows as "NOT consistent" (10/40 steps bit-identical to the replay, the ones before tampering started).
+
+Test bed: on the random test model fast mode agrees poorly (6%), as expected for near-uniform 50-token mixtures in 128 dimensions.
 
 ### M8: per-layer KV calibration (`nl_calib`, `nl_audit --calib`) and the larger model
 
@@ -115,7 +143,18 @@ Honest cross-backend KV drift is uneven across layers (M4: noisiest layer 3.07e-
 ./nl_audit -m MODEL --ledger L --inputs I --ngl 0 -t 12 --calib honest.cal
 ```
 
-Test bed (28-layer test model, synthetic honest drift spreading 28× across layers): a liar poisoning layer 5 by 0.08% passes the whole-payload rule and a single all-layer threshold, and **fails with the per-layer calibration** (`worst layer ... in V5`); honest messages pass with it. `m8_sweep.sh` measures the real version: calibration from 50 honest messages, false alarms on 20 held-out ones, and a detection table for single-layer liars at layers 0, 5, 15, 27 × ε 0.05–0.3%, with and without calibration; optionally a larger model (strict and tolerant audits, a small liar, the split task).
+**Mac Pro results, first sweep (Dec 10, 2026; Qwen2.5-1.5B F16; `m8_sweep.sh`; thresholds = 2× honest max per layer).** Honest drift over 50 messages spans **54×** across layers (quietest K0 1.11e-5, noisiest V10 5.94e-4; whole payload 3.43e-5).
+
+| liar layer | ε 0.05% | 0.08% | 0.15% | 0.3% |
+|---|---|---|---|---|
+| 0, whole-payload rule / per-layer | 10 / 10 | 10 / 10 | 10 / 10 | 10 / 10 |
+| 5 | 0 / **10** | 0 / **10** | 0 / **10** | 0 / **10** |
+| 15 | 0 / **10** | 0 / **10** | 0 / **10** | 10 / 10 |
+| 27 | 0 / 4 | 0 / **10** | 0 / **10** | 0 / **10** |
+
+(caught out of 10: whole-payload rule only / with per-layer calibration). Per-layer calibration catches single-layer poisoning the whole-payload rule misses entirely, down to 0.05% in layers 5 and 15. **But it raised 1 false alarm on 20 held-out honest messages.** The cause is statistical: each message faces 56 per-layer tests, and a fresh honest message exceeds at least one of 56 sample maxima (from 50 samples) about two times in three; 2× covers most of that tail, not all. `nl_calib` now fits a log-normal per layer and sets each threshold for a family-wise false-alarm target (`--fa 1e-3` by default, z = 4.13 per test); `--eval` re-judges an audit report against any calibration, and `m8_recal.sh` compares the methods on the existing sweep without re-sending.
+
+Test bed (28-layer test model, synthetic honest drift): the layer-5 liar passes the whole-payload rule and a single all-layer threshold, and fails with the per-layer calibration; `--eval` reproduces `nl_audit --calib` verdicts exactly.
 
 ## Milestone 5: zero-copy shared-memory transport (`nl_shm`, `nl_recv`, `nl_ringbench`, `m5_test.sh`)
 

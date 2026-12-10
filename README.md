@@ -68,6 +68,7 @@ make test         # 66 unit checks, no model or GPU needed
 ./m6_test.sh      # batched agents: throughput, exact replay, batch invariance
 ./m7_test.sh      # soft-token inspector: readable traces, content flags, density
 ./m8_sweep.sh     # per-layer KV calibration; optional larger model
+./m8_recal.sh     # re-judge an M8 run under several calibration methods
 ```
 
 See [`src/README.md`](src/README.md) for every tool and option.
@@ -81,7 +82,7 @@ No GPU or model at hand? `src/scripts/make_tiny_model.py` writes a tiny random-w
 
 Research prototype. Single model family, single machine, modest sample sizes. See the report's limitations section.
 
-- **v0.3** (in progress): batched agents with committed batch composition and batch-invariance replay (M6), a soft-token inspector that reads latent messages back as text with deny-list flags (M7), per-layer KV calibration and a larger-model sweep (M8). Built and tested on the CPU test bed; Mac Pro runs pending (`m6_test.sh`, `m7_test.sh`, `m8_sweep.sh`).
+- **v0.3** (measured on the Mac Pro, Dec 10): batched agents, 2.1× throughput at batch 8, exact replay with committed batch shape (M6); a soft-token inspector that reads latent messages back as the sender's reasoning, with fast mode matching exact replay on 99.8% of steps (M7); per-layer KV calibration that catches single-layer poisoning down to 0.05% where the whole-payload rule catches none (M8; false-alarm calibration being finalized with `m8_recal.sh`).
 
 ## Third-party code
 
