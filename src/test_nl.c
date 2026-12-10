@@ -199,6 +199,27 @@ static void test_tx(void) {
     nl_tx_hdr_t hk = h; hk.msg_type = NL_MSG_KVLAT; hk.payload_fmt = NL_PAYLOAD_LLAMA; size_t lk;
     uint8_t * mk = nl_tx_build(&hk, NULL, tr, pay, toks, NULL, 0, &k, &lk);
     CHECK(nl_tx_parse(mk, lk, &v, &err) != 0, "v3 kvlat with a llama-internal payload rejected");
+    {   /* M6: batch composition fields are signed and validated */
+        nl_tx_hdr_t hb = h; size_t lb;
+        hb.batch_seqs = 8; hb.batch_n = 5; hb.batch_group = 3; hb.batch_slot = 4; hb.seq_ctx = 1024;
+        uint8_t * mb = nl_tx_build(&hb, NULL, tr, pay, toks, NULL, 0, &k, &lb);
+        CHECK(nl_tx_parse(mb, lb, &v, &err) == 0 && nl_tx_verify(&v, &err) == 0, "batched message verifies");
+        ((nl_tx_hdr_t *) mb)->batch_slot = 2;
+        CHECK(nl_tx_verify(&v, &err) != 0, "batch slot is signed");
+        free(mb);
+        struct { uint32_t seqs, n, slot, ctx, group; const char * what; } bad[] = {
+            { 8, 0, 0, 1024, 0, "batch_n 0" }, { 8, 9, 0, 1024, 0, "batch_n > batch_seqs" },
+            { 8, 4, 4, 1024, 0, "slot outside the group" }, { 8, 4, 1, 0, 0, "no seq_ctx" },
+            { 0, 1, 0, 0, 0, "batch fields without batch_seqs" }, { 0, 0, 0, 0, 7, "group without batch_seqs" },
+        };
+        for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+            nl_tx_hdr_t hx = h; size_t lx;
+            hx.batch_seqs = bad[i].seqs; hx.batch_n = bad[i].n; hx.batch_slot = bad[i].slot; hx.seq_ctx = bad[i].ctx; hx.batch_group = bad[i].group;
+            uint8_t * mx = nl_tx_build(&hx, NULL, tr, pay, toks, NULL, 0, &k, &lx);
+            CHECK(nl_tx_parse(mx, lx, &v, &err) != 0, "rejected: %s", bad[i].what);
+            free(mx);
+        }
+    }
     free(buf); free(m0); free(m1); free(mk); unlink(path);
 }
 

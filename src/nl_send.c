@@ -16,9 +16,15 @@
  *   --tamper-payload      corrupt the KV payload after computing it (transcript stays honest)
  *   --tamper-payload-eps  subtle variant: scale each f16 KV value by (1 + E*u), u uniform in [-1,1]
  *   --tamper-layer L      restrict the subtle variant to one layer (per-layer audit test)
+ *
+ * Batched (M6): --batch B runs the latent steps of B problems in one forward pass per step
+ * (nl_batch.h). Each message still carries its own transcript and payload, and commits to its
+ * batch composition (batch_seqs, batch_n, batch_group, batch_slot, seq_ctx) so an auditor can
+ * replay the same shape.
  */
 #include "nl_common.h"
 #include "nl_shm.h"
+#include "nl_batch.h"
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -31,7 +37,8 @@ static void usage_send(const char * a0) {
         "  --tamper S:A           negative control: perturb emitted vectors from step S by relative size A\n"
         "  --tamper-payload       negative control: corrupt the KV payload, keep the transcript honest\n"
         "  --tamper-payload-eps E subtle variant: multiply each f16 KV value by (1 + E*u), u uniform in [-1,1]\n"
-        "  --tamper-layer L       apply the subtle variant to layer L only\n", a0);
+        "  --tamper-layer L       apply the subtle variant to layer L only\n"
+        "  --batch B --seq-ctx 1024   batched agents: B problems per forward pass (M6)\n", a0);
     exit(1);
 }
 
@@ -62,7 +69,7 @@ int main(int argc, char ** argv) {
     const char * model_path = NULL, * data_path = NULL, * key_path = NULL, * ledger_path = NULL, * inputs_path = NULL, * shm_path = NULL;
     const char * a_style = "facts", * payload_mode = "kvlat";
     int n_prob = 10, offset = 0, steps = 40, ngl = 99, threads = 8, soft_k = 50;
-    int ring_depth = 16, ring_mb = 128, ring_dead_ms = 30000, wait_readers = 0;
+    int ring_depth = 16, ring_mb = 128, ring_dead_ms = 30000, wait_readers = 0, batch = 1, seq_ctx = 1024;
     float soft_temp = 1.0f, tamper_amp = 0.0f; int tamper_step = -1; bool tamper_payload = false; float tamper_eps = 0.0f; int tamper_layer = -1;
 
     for (int i = 1; i < argc; i++) {
@@ -78,6 +85,8 @@ int main(int argc, char ** argv) {
         else if (!strcmp(a, "--ring-mb")) ring_mb = atoi(NEXT());
         else if (!strcmp(a, "--ring-dead-ms")) ring_dead_ms = atoi(NEXT());
         else if (!strcmp(a, "--wait-readers")) wait_readers = atoi(NEXT());
+        else if (!strcmp(a, "--batch")) batch = atoi(NEXT());
+        else if (!strcmp(a, "--seq-ctx")) seq_ctx = atoi(NEXT());
         else if (!strcmp(a, "-n")) n_prob = atoi(NEXT());
         else if (!strcmp(a, "--offset")) offset = atoi(NEXT());
         else if (!strcmp(a, "--steps")) steps = atoi(NEXT());
@@ -96,6 +105,7 @@ int main(int argc, char ** argv) {
         #undef NEXT
     }
     if (!model_path || !data_path || !key_path || !inputs_path || (!ledger_path && !shm_path) || n_prob <= 0 || steps <= 0) usage_send(argv[0]);
+    if (batch < 1 || batch > 256 || seq_ctx < 64) usage_send(argv[0]);
     if (!nl_set_style(a_style)) usage_send(argv[0]);
     bool kvlat = !strcmp(payload_mode, "kvlat");
     if (!kvlat && strcmp(payload_mode, "none")) usage_send(argv[0]);
@@ -118,10 +128,11 @@ int main(int argc, char ** argv) {
     engine_t e; nl_engine_open(&e, model_path, ngl);
     embtab_t emb; embtab_load(model_path, true, &emb);
     const int D = e.n_embd_in, n_vocab = llama_vocab_n_tokens(e.vocab);
-    const int N_CTX = 4096;
-    agent_t A; agent_init(&A, &e, N_CTX, threads);
+    const int N_CTX = batch > 1 ? seq_ctx : 4096;
+    agent_t A;
+    if (batch > 1) nl_bagent_init(&A, &e, batch, seq_ctx, threads); else agent_init(&A, &e, N_CTX, threads);
     nl_kv_llama_info_t kvl; nl_kv_probe(&A, &e, &kvl);
-    nl_backend_t be; nl_backend_describe(ngl, threads, N_CTX, e.n_batch, &kvl, &be);
+    nl_backend_t be; nl_backend_describe(ngl, threads, N_CTX, e.n_batch, batch, &kvl, &be);
     char bhex[65]; nl_hex(be.id, 32, bhex);
     fprintf(stderr, "backend %.16s...  %s\n", bhex, be.brief);
     if (g_verbose) fprintf(stderr, "backend descriptor: %s\n", be.full);
@@ -156,88 +167,127 @@ int main(int argc, char ** argv) {
         }
     }
 
-    float * transcript = xmalloc(sizeof(float) * (size_t) D * (size_t) steps);
     float * row = xmalloc(sizeof(float) * (size_t) D);
     int * top_id = xmalloc(sizeof(int) * (size_t) soft_k); float * top_p = xmalloc(sizeof(float) * (size_t) soft_k);
     uint8_t prev[NL_HASH] = {0};
     char ahex[65]; nl_hex(key.pk, 32, ahex);
-    fprintf(stderr, "agent %.16s... | %d problems x %d steps | payload %s (NLKV v1)\n", ahex, np, steps, payload_mode);
+    fprintf(stderr, "agent %.16s... | %d problems x %d steps | payload %s (NLKV v1)%s\n", ahex, np, steps, payload_mode,
+            batch > 1 ? " | batched" : "");
+    if (batch > 1) fprintf(stderr, "batched: up to %d problems per forward pass, %d context per sequence\n", batch, seq_ctx);
 
-    for (int pi = 0; pi < np; pi++) {
-        llama_token * toks; int s0, s1;
-        int nt = tokenize_a_prompt(&e, probs[pi].question, &toks, &s0, &s1);
+    /* per slot in a group: transcript, logits, tokens */
+    float ** transcript = xmalloc(sizeof(float *) * (size_t) batch);
+    float ** logits = xmalloc(sizeof(float *) * (size_t) batch);
+    const float ** xrow = xmalloc(sizeof(float *) * (size_t) batch);
+    llama_token ** toks = xmalloc(sizeof(llama_token *) * (size_t) batch);
+    int * nt = xmalloc(sizeof(int) * (size_t) batch), * s0 = xmalloc(sizeof(int) * (size_t) batch), * s1 = xmalloc(sizeof(int) * (size_t) batch);
+    int * seqs = xmalloc(sizeof(int) * (size_t) batch);
+    llama_pos * npast = xmalloc(sizeof(llama_pos) * (size_t) batch);
+    for (int b = 0; b < batch; b++) {
+        transcript[b] = xmalloc(sizeof(float) * (size_t) D * (size_t) steps);
+        logits[b] = batch > 1 ? xmalloc(sizeof(float) * (size_t) n_vocab) : NULL;
+        seqs[b] = b;
+    }
+    double t_total0 = now_ms();
+
+    for (int g0 = 0, group = 0; g0 < np; g0 += batch, group++) {
+        const int k = (np - g0 < batch) ? np - g0 : batch;
         double tc = now_ms();
         agent_reset(&A);
         llama_set_embeddings(A.ctx, true);
-        decode_tokens(&A, &e, toks, nt);
-        for (int s = 0; s < steps; s++) {
-            const float * logits = llama_get_logits_ith(A.ctx, -1);
-            if (!logits) die("no logits");
-            float * x = transcript + (size_t) s * D;
-            soft_embed(&emb, logits, n_vocab, soft_k, soft_temp, x, top_id, top_p, row);
-            if (tdir && s >= tamper_step) { float xn = l2(x, D); for (int i = 0; i < D; i++) x[i] += tamper_amp * xn * tdir[i]; }
-            decode_embd(&A, &e, x);
+        for (int b = 0; b < k; b++) nt[b] = tokenize_a_prompt(&e, probs[g0 + b].question, &toks[b], &s0[b], &s1[b]);
+        if (batch == 1) {                                   /* unbatched: unchanged since v0.2 */
+            decode_tokens(&A, &e, toks[0], nt[0]);
+            for (int s = 0; s < steps; s++) {
+                const float * lg = llama_get_logits_ith(A.ctx, -1);
+                if (!lg) die("no logits");
+                float * x = transcript[0] + (size_t) s * D;
+                soft_embed(&emb, lg, n_vocab, soft_k, soft_temp, x, top_id, top_p, row);
+                if (tdir && s >= tamper_step) { float xn = l2(x, D); for (int i = 0; i < D; i++) x[i] += tamper_amp * xn * tdir[i]; }
+                decode_embd(&A, &e, x);
+            }
+        } else {                                            /* batched: one pass per latent step */
+            for (int b = 0; b < k; b++) {
+                if (nt[b] + steps + 8 > seq_ctx) die("problem %d needs %d positions; raise --seq-ctx", g0 + b, nt[b] + steps);
+                nl_bprefill(&A, &e, b, toks[b], nt[b], &npast[b], logits[b], n_vocab);
+            }
+            for (int s = 0; s < steps; s++) {
+                for (int b = 0; b < k; b++) {
+                    float * x = transcript[b] + (size_t) s * D;
+                    soft_embed(&emb, logits[b], n_vocab, soft_k, soft_temp, x, top_id, top_p, row);
+                    if (tdir && s >= tamper_step) { float xn = l2(x, D); for (int i = 0; i < D; i++) x[i] += tamper_amp * xn * tdir[i]; }
+                    xrow[b] = x;
+                }
+                nl_bstep(&A, &e, k, seqs, npast, xrow, logits, n_vocab);
+            }
         }
         llama_set_embeddings(A.ctx, false);
+        double t_comp = (now_ms() - tc) / k;
 
-        /* llama.cpp's own export (its format), converted once, straight into the message */
-        uint8_t * blob = NULL; size_t blob_n = 0, kv_n = 0; const char * kerr = NULL;
-        if (kvlat) {
-            if (!llama_memory_seq_rm(llama_get_memory(A.ctx), 0, s0, s1)) die("cannot strip problem span");
-            blob_n = llama_state_seq_get_size(A.ctx, 0);
-            blob = xmalloc(blob_n);
-            if (llama_state_seq_get_data(A.ctx, blob, blob_n, 0) != blob_n) die("kv export failed");
-            kv_n = nl_kv_from_llama(blob, blob_n, NULL, 0, NULL, &kerr);
-            if (!kv_n) die("kv export: %s", kerr);
+        for (int b = 0; b < k; b++) {
+            const int pi = g0 + b;
+            /* llama.cpp's own export (its format), converted once, straight into the message */
+            uint8_t * blob = NULL; size_t blob_n = 0, kv_n = 0; const char * kerr = NULL;
+            if (kvlat) {
+                if (!llama_memory_seq_rm(llama_get_memory(A.ctx), b, s0[b], s1[b])) die("cannot strip problem span");
+                blob_n = llama_state_seq_get_size(A.ctx, b);
+                blob = xmalloc(blob_n);
+                if (llama_state_seq_get_data(A.ctx, blob, blob_n, b) != blob_n) die("kv export failed");
+                kv_n = nl_kv_from_llama(blob, blob_n, NULL, 0, NULL, &kerr);
+                if (!kv_n) die("kv export: %s", kerr);
+            }
+
+            nl_tx_hdr_t h; memset(&h, 0, sizeof h);
+            h.msg_type = kvlat ? NL_MSG_KVLAT : NL_MSG_TRANSCRIPT; h.dtype = NL_DT_F32; h.align = NL_ALIGN_SOFT;
+            h.n_embd = (uint32_t) D; h.n_steps = (uint32_t) steps; h.soft_k = (uint32_t) soft_k; h.soft_temp = soft_temp;
+            h.a_style = !strcmp(a_style, "facts"); h.n_input_tokens = (uint32_t) nt[b];
+            h.strip0 = (uint32_t) s0[b]; h.strip1 = (uint32_t) s1[b]; h.payload_len = kv_n;
+            h.payload_fmt = kvlat ? NL_PAYLOAD_NLKV1 : NL_PAYLOAD_NONE;
+            if (batch > 1) { h.batch_seqs = (uint32_t) batch; h.batch_n = (uint32_t) k; h.batch_group = (uint32_t) group; h.batch_slot = (uint32_t) b; h.seq_ctx = (uint32_t) seq_ctx; }
+            memcpy(h.model_id, model_id, NL_HASH);
+            memcpy(h.backend_id, be.id, NL_HASH);
+            memcpy(h.backend_desc, be.brief, sizeof h.backend_desc);
+            size_t mlen = nl_tx_layout(&h);
+
+            double tr0 = now_ms();
+            uint8_t * msg = ring ? nl_ring_reserve(ring, mlen, -1) : xmalloc(mlen);
+            if (!msg) die("ring: message of %zu bytes does not fit (raise --ring-mb)", mlen);
+            double t_wait = now_ms() - tr0;
+            double ts = now_ms();
+            memcpy(msg, &h, sizeof h);
+            memcpy(msg + sizeof h, transcript[b], (size_t) D * steps * sizeof(float));
+            uint8_t * payload = msg + sizeof h + (size_t) D * steps * sizeof(float);
+            if (kvlat) {
+                if (nl_kv_from_llama(blob, blob_n, payload, kv_n, NULL, &kerr) != kv_n) die("kv convert: %s", kerr);
+                if (tamper_payload) for (size_t q = kv_n - kv_n / 100; q < kv_n; q += 97) payload[q] ^= 0x5A;
+                if (tamper_eps > 0) tamper_nlkv(payload, kv_n, tamper_eps, tamper_layer, (uint64_t) pi);
+            }
+            if (nl_tx_finalize(msg, mlen, (const int32_t *) toks[b], pi ? prev : NULL, (uint64_t) pi, &key)) die("finalize failed");
+            double t_sign = now_ms() - ts;
+            uint8_t id[NL_HASH]; nl_tx_id((const nl_tx_hdr_t *) msg, id);
+            if (lf && nl_ledger_append(lf, msg, mlen)) die("ledger write failed");
+            if (ring) nl_ring_publish(ring, mlen, id);
+            else free(msg);
+
+            /* inputs record: [id][n_tokens][tokens] */
+            size_t ilen = NL_HASH + 4 + sizeof(int32_t) * (size_t) nt[b];
+            uint8_t * irec = xmalloc(ilen);
+            memcpy(irec, id, NL_HASH); int32_t n32 = nt[b]; memcpy(irec + NL_HASH, &n32, 4);
+            memcpy(irec + NL_HASH + 4, toks[b], sizeof(int32_t) * (size_t) nt[b]);
+            if (nl_ledger_append(inf, irec, ilen)) die("inputs write failed");
+
+            char ihex[65]; nl_hex(id, 32, ihex);
+            fprintf(stderr, "[%2d/%d] seq %d  id %.16s...  %.2f MB  compute %.0f ms%s  build+hash+sign %.1f ms%s",
+                    pi + 1, np, pi, ihex, mlen / 1e6, t_comp, batch > 1 ? " (group avg)" : "", t_sign, ring ? "  -> ring" : "");
+            if (ring && t_wait > 1) fprintf(stderr, " (waited %.0f ms for credits)", t_wait);
+            fputc('\n', stderr);
+            memcpy(prev, id, NL_HASH);
+            free(blob); free(irec); free(toks[b]);
         }
-        double t_comp = now_ms() - tc;
-
-        nl_tx_hdr_t h; memset(&h, 0, sizeof h);
-        h.msg_type = kvlat ? NL_MSG_KVLAT : NL_MSG_TRANSCRIPT; h.dtype = NL_DT_F32; h.align = NL_ALIGN_SOFT;
-        h.n_embd = (uint32_t) D; h.n_steps = (uint32_t) steps; h.soft_k = (uint32_t) soft_k; h.soft_temp = soft_temp;
-        h.a_style = !strcmp(a_style, "facts"); h.n_input_tokens = (uint32_t) nt;
-        h.strip0 = (uint32_t) s0; h.strip1 = (uint32_t) s1; h.payload_len = kv_n;
-        h.payload_fmt = kvlat ? NL_PAYLOAD_NLKV1 : NL_PAYLOAD_NONE;
-        memcpy(h.model_id, model_id, NL_HASH);
-        memcpy(h.backend_id, be.id, NL_HASH);
-        memcpy(h.backend_desc, be.brief, sizeof h.backend_desc);
-        size_t mlen = nl_tx_layout(&h);
-
-        double tr0 = now_ms();
-        uint8_t * msg = ring ? nl_ring_reserve(ring, mlen, -1) : xmalloc(mlen);
-        if (!msg) die("ring: message of %zu bytes does not fit (raise --ring-mb)", mlen);
-        double t_wait = now_ms() - tr0;
-        double ts = now_ms();
-        memcpy(msg, &h, sizeof h);
-        memcpy(msg + sizeof h, transcript, (size_t) D * steps * sizeof(float));
-        uint8_t * payload = msg + sizeof h + (size_t) D * steps * sizeof(float);
-        if (kvlat) {
-            if (nl_kv_from_llama(blob, blob_n, payload, kv_n, NULL, &kerr) != kv_n) die("kv convert: %s", kerr);
-            if (tamper_payload) for (size_t b = kv_n - kv_n / 100; b < kv_n; b += 97) payload[b] ^= 0x5A;
-            if (tamper_eps > 0) tamper_nlkv(payload, kv_n, tamper_eps, tamper_layer, (uint64_t) pi);
-        }
-        if (nl_tx_finalize(msg, mlen, (const int32_t *) toks, pi ? prev : NULL, (uint64_t) pi, &key)) die("finalize failed");
-        double t_sign = now_ms() - ts;
-        uint8_t id[NL_HASH]; nl_tx_id((const nl_tx_hdr_t *) msg, id);
-        if (lf && nl_ledger_append(lf, msg, mlen)) die("ledger write failed");
-        if (ring) nl_ring_publish(ring, mlen, id);
-        else free(msg);
-
-        /* inputs record: [id][n_tokens][tokens] */
-        size_t ilen = NL_HASH + 4 + sizeof(int32_t) * (size_t) nt;
-        uint8_t * irec = xmalloc(ilen);
-        memcpy(irec, id, NL_HASH); int32_t n32 = nt; memcpy(irec + NL_HASH, &n32, 4);
-        memcpy(irec + NL_HASH + 4, toks, sizeof(int32_t) * (size_t) nt);
-        if (nl_ledger_append(inf, irec, ilen)) die("inputs write failed");
-
-        char ihex[65]; nl_hex(id, 32, ihex);
-        fprintf(stderr, "[%2d/%d] seq %d  id %.16s...  %.2f MB  compute %.0f ms  build+hash+sign %.1f ms%s",
-                pi + 1, np, pi, ihex, mlen / 1e6, t_comp, t_sign, ring ? "  -> ring" : "");
-        if (ring && t_wait > 1) fprintf(stderr, " (waited %.0f ms for credits)", t_wait);
-        fputc('\n', stderr);
-        memcpy(prev, id, NL_HASH);
-        free(blob); free(irec); free(toks);
     }
+    double t_total = now_ms() - t_total0;
+    fprintf(stderr, "throughput: %d messages in %.1f s = %.2f messages/s (%s)\n", np, t_total / 1e3, np / (t_total / 1e3),
+            batch > 1 ? "batched" : "unbatched");
     if (lf) fclose(lf);
     fclose(inf);
     if (ring) {
@@ -251,7 +301,9 @@ int main(int argc, char ** argv) {
     }
     fprintf(stderr, "wrote %s%s%s\n", ledger_path ? ledger_path : "", ledger_path ? " and " : "", inputs_path);
 
-    free(transcript); free(row); free(top_id); free(top_p); free(tdir);
+    for (int b = 0; b < batch; b++) { free(transcript[b]); free(logits[b]); }
+    free(transcript); free(logits); free(xrow); free(toks); free(nt); free(s0); free(s1); free(seqs); free(npast);
+    free(row); free(top_id); free(top_p); free(tdir);
     agent_free(&A); llama_model_free(e.model); free(emb.data); llama_backend_free();
     for (int i = 0; i < np; i++) { free(probs[i].question); free(probs[i].answer); }
     free(probs);

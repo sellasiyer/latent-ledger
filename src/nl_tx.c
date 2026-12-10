@@ -176,6 +176,10 @@ int nl_tx_parse(const uint8_t * buf, size_t len, nl_tx_view_t * v, const char **
         if (memchr(h->backend_desc, 0, NL_BACKEND_DESC) == NULL) { *err = "backend descriptor not terminated"; return -1; }
         if (h->msg_type == NL_MSG_KVLAT && h->payload_fmt != NL_PAYLOAD_NLKV1) { *err = "kvlat payload must be NLKV v1"; return -1; }
         if (h->payload_fmt > NL_PAYLOAD_NLKV1) { *err = "unknown payload format"; return -1; }
+        if (h->batch_seqs) {
+            if (h->batch_seqs > 4096 || h->batch_n == 0 || h->batch_n > h->batch_seqs || h->batch_slot >= h->batch_n || h->seq_ctx == 0)
+                { *err = "inconsistent batch fields"; return -1; }
+        } else if (h->batch_n || h->batch_slot || h->batch_group || h->seq_ctx) { *err = "batch fields set without batch_seqs"; return -1; }
     }
     const uint8_t * p = buf + sizeof *h;
     v->hdr = h;

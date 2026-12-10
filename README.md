@@ -60,11 +60,14 @@ Requires llama.cpp built with Vulkan at `~/src/llama.cpp`, pinned at commit `279
 ```bash
 cd src
 make data && make
-make test         # 58 unit checks, no model or GPU needed
+make test         # 66 unit checks, no model or GPU needed
 ./m2_test.sh      # 14-check attack matrix: honest, in-transit tampering, chain breaks, honest-key liars
 ./m3_sweep.sh     # false-alarm rates and detection curves
 ./m4_test.sh      # backend identity, strict same-backend tier, per-layer KV calibration
 ./m5_test.sh      # shared-memory ring: benchmark, then sender + archiver + Agent B + observer
+./m6_test.sh      # batched agents: throughput, exact replay, batch invariance
+./m7_test.sh      # soft-token inspector: readable traces, content flags, density
+./m8_sweep.sh     # per-layer KV calibration; optional larger model
 ```
 
 See [`src/README.md`](src/README.md) for every tool and option.
@@ -78,7 +81,7 @@ No GPU or model at hand? `src/scripts/make_tiny_model.py` writes a tiny random-w
 
 Research prototype. Single model family, single machine, modest sample sizes. See the report's limitations section.
 
-Next: per-layer KV calibration, batched agents, a soft-token inspector for content-level review, larger models.
+- **v0.3** (in progress): batched agents with committed batch composition and batch-invariance replay (M6), a soft-token inspector that reads latent messages back as text with deny-list flags (M7), per-layer KV calibration and a larger-model sweep (M8). Built and tested on the CPU test bed; Mac Pro runs pending (`m6_test.sh`, `m7_test.sh`, `m8_sweep.sh`).
 
 ## Third-party code
 

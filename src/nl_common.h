@@ -123,7 +123,7 @@ typedef struct {
     uint8_t id[NL_HASH];
 } nl_backend_t;
 
-static inline void nl_backend_describe(int ngl, int threads, int n_ctx, int n_batch,
+static inline void nl_backend_describe(int ngl, int threads, int n_ctx, int n_batch, int n_seqs,
                                        const nl_kv_llama_info_t * kvl, nl_backend_t * b) {
     memset(b, 0, sizeof *b);
     nl_libs_t L; memset(&L, 0, sizeof L);
@@ -155,9 +155,11 @@ static inline void nl_backend_describe(int ngl, int threads, int n_ctx, int n_ba
     }
     str_appendf(&s, " | %s", llama_print_system_info());
     str_appendf(&s, " | ngl %d t %d ctx %d nb %d | kv f16 vt %u", ngl, threads, n_ctx, n_batch, kvl ? kvl->v_trans : 9u);
+    if (n_seqs > 1) str_appendf(&s, " | batched nseq %d unified", n_seqs);   /* only when batched: v0.2 ids unchanged */
     snprintf(b->full, sizeof b->full, "%s", s.s);
     nl_blake3(b->full, strlen(b->full), b->id);
-    snprintf(b->brief, sizeof b->brief, "%s | ngl %d t %d | %.8s", gpus.len ? gpus.s : cpu, ngl, threads, lhex);
+    if (n_seqs > 1) snprintf(b->brief, sizeof b->brief, "%s | ngl %d t %d x%d | %.8s", gpus.len ? gpus.s : cpu, ngl, threads, n_seqs, lhex);
+    else snprintf(b->brief, sizeof b->brief, "%s | ngl %d t %d | %.8s", gpus.len ? gpus.s : cpu, ngl, threads, lhex);
     free(s.s); free(gpus.s);
 }
 #endif

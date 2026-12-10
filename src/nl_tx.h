@@ -61,7 +61,12 @@ typedef struct {
     uint32_t n_input_tokens;
     uint32_t strip0, strip1;    /* token span removed from the KV before sending (kvlat) */
     uint32_t payload_fmt;       /* v3: NL_PAYLOAD_* */
-    uint32_t reserved0[9];
+    /* v3, batched senders (M6): the latent steps of up to batch_seqs messages ran in one
+     * forward pass per step. batch_n messages formed group batch_group; this one was slot
+     * batch_slot. seq_ctx is the context size per sequence. All zero for unbatched senders.
+     * Signed, so an auditor knows exactly which messages shared a pass. */
+    uint32_t batch_seqs, batch_n, batch_group, batch_slot, seq_ctx;
+    uint32_t reserved0[4];
     /* 32-byte commitments */
     uint8_t  agent_id[NL_HASH];        /* Ed25519 public key of the sender */
     uint8_t  model_id[NL_HASH];        /* BLAKE3 of the model file */

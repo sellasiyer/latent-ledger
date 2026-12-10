@@ -20,3 +20,8 @@ src/nl_ringbench
 src/test_nl
 src/m4_*/
 src/m5_*/
+src/nl_calib
+src/nl_inspect
+src/m6_*/
+src/m7_*/
+src/m8_*/

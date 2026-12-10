@@ -16,7 +16,7 @@ CRYPTO_OBJ = build/monocypher.o build/monocypher-ed25519.o build/blake3.o build/
              build/blake3_portable.o build/blake3_sse2.o build/blake3_sse41.o build/nl_tx.o
 CORE_OBJ = $(CRYPTO_OBJ) build/nl_kv.o build/nl_shm.o
 
-TOOLS = neuralese nl_dump nl_cmp nl_keygen nl_send nl_verify nl_audit nl_recv nl_ringbench
+TOOLS = neuralese nl_dump nl_cmp nl_keygen nl_send nl_verify nl_audit nl_recv nl_ringbench nl_calib nl_inspect
 all: $(TOOLS)
 
 build:
@@ -54,12 +54,16 @@ nl_keygen: nl_keygen.c $(CRYPTO_OBJ)
 nl_verify: nl_verify.c $(CRYPTO_OBJ)
 	$(CC) $(CFLAGS) $(CRYPTO_CPP) -o $@ nl_verify.c $(CRYPTO_OBJ)
 COMMON = nl_common.h nl_kv.h nl_shm.h $(HARNESS) $(CORE_OBJ)
-nl_send: nl_send.c $(COMMON)
+nl_send: nl_send.c nl_batch.h $(COMMON)
 	$(CC) $(LLAMA_CPP) $(CRYPTO_CPP) $(CFLAGS) -o $@ nl_send.c $(CORE_OBJ) $(LLAMA_LD)
-nl_audit: nl_audit.c $(COMMON)
+nl_audit: nl_audit.c nl_batch.h $(COMMON)
 	$(CC) $(LLAMA_CPP) $(CRYPTO_CPP) $(CFLAGS) -o $@ nl_audit.c $(CORE_OBJ) $(LLAMA_LD)
 nl_recv: nl_recv.c $(COMMON)
 	$(CC) $(LLAMA_CPP) $(CRYPTO_CPP) $(CFLAGS) -o $@ nl_recv.c $(CORE_OBJ) $(LLAMA_LD)
+nl_calib: nl_calib.c
+	$(CC) $(CFLAGS) -o $@ nl_calib.c -lm
+nl_inspect: nl_inspect.c $(COMMON)
+	$(CC) $(LLAMA_CPP) $(CRYPTO_CPP) $(CFLAGS) -o $@ nl_inspect.c $(CORE_OBJ) $(LLAMA_LD) -pthread
 nl_ringbench: nl_ringbench.c nl_shm.h $(CORE_OBJ)
 	$(CC) $(CRYPTO_CPP) $(CFLAGS) -o $@ nl_ringbench.c $(CORE_OBJ) -lm
 

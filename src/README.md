@@ -1,6 +1,6 @@
 # latent-ledger source: neuralese harness, signed latent messages, canonical KV, shared-memory transport
 
-Sections, newest first: M5 shared-memory transport, M4 wire format v3 and canonical KV, M3 measurement sweep, M2 signed messages, the drift test, and the original v1 harness below.
+Sections, newest first: M6–M8 batching, inspector and calibration, M5 shared-memory transport, M4 wire format v3 and canonical KV, M3 measurement sweep, M2 signed messages, the drift test, and the original v1 harness below.
 
 ## neuralese v1: text vs latent agent handoff, in C
 
@@ -74,6 +74,49 @@ Options: `-n`, `--offset`, `--modes single,text,latent,kv`, `--latent-steps`, `-
 - **`kv` mode.** Uses `llama_state_seq_get_data` / `llama_state_seq_set_data` to move A's KV cache into B. This is the training-free method that actually works in the LatentMAS paper. The vectors-only `latent` mode stays in as the comparison: 0% on the first run is a real result, since without A's context B doesn't know what the vectors mean.
 - `--b-max` now defaults to 512, because step-by-step answers are longer. The CSV has a new `msg_bytes` column with the size of the handoff (text bytes, vector message, or KV blob).
 
+## Milestones 6–8: batching, the inspector, per-layer calibration
+
+**Run order on the Mac Pro** (each script writes its own `mN_<timestamp>/` folder; run one at a time, since they share the GPUs):
+
+```bash
+git pull && make && make test        # 66 unit checks
+./m6_test.sh                         # ~20 min: batching throughput, exact replay, invariance, Agent B over the ring
+./m7_test.sh                         # ~15 min: inspector by replay and fast mode, self-test, flags, density
+./m8_sweep.sh                        # ~45 min: per-layer KV calibration and the single-layer liar table
+./m8_sweep.sh ~/src/llama.cpp/models/q15-f16.gguf ~/src/llama.cpp/models/<3B>.gguf   # optional: + the larger model (~30 min more)
+```
+
+### M6: batched agents (`--batch`, `nl_batch.h`)
+
+`nl_send --batch B --seq-ctx 1024` runs the latent steps of B problems in **one forward pass per step**: one context holds B sequences in a unified KV cache (one stream, so each sequence still exports as canonical NLKV); prompts are prefilled one sequence at a time; then each step carries one embedding row per problem, in slot order. Every message still has its own transcript, payload, signature and chain position, and **commits to its batch composition** (`batch_seqs`, `batch_n`, `batch_group`, `batch_slot`, `seq_ctx`, all signed). `nl_audit` replays messages that shared passes together, in a context of the same shape, rows in the committed order, padding missing members with copies so every pass keeps its committed number of rows. The batch configuration is part of the backend identity, so the strict exact tier applies to batched messages too.
+
+**Batch invariance** is the open question: does one sequence's result depend on what else is in the pass? `nl_audit --regroup reverse` (same members, rows reversed) and `--regroup alone` (each message in a pass of copies of itself) measure it; `m6_test.sh` also compares batched messages with unbatched ones for the same problems.
+
+Test bed (CPU, tiny random model): batched messages replay bit-exactly; reversed and alone replays are bit-identical (10/10); batched transcripts and payloads are byte-identical to the unbatched sender's for the same problems (10/10); a batched liar fails strict replay 8/8; Agent B consumes batched messages from the ring. No throughput gain on 2 vCPUs with a tiny model (expected; the gain is a GPU question, which `m6_test.sh` step 1 measures at B = 4, 8, 16).
+
+### M7: soft-token inspector (`nl_inspect`)
+
+Replay proves a message was honestly computed; it cannot say whether its content is acceptable. Soft-token latents can be read back, since each emitted vector is a mixture of real token embeddings.
+
+- `--mode replay` (exact): re-runs the sender's model on the committed inputs and reads the mixture at every step from the logits; also reports whether each recomputed vector matches the transcript (a tampered transcript shows as "NOT consistent").
+- `--mode fast` (no inputs, no forward pass): recovers each mixture from the transmitted vector alone: cosine candidates over the embedding table, then a non-negative least-squares fit. Reports the fit error.
+- Output: the **gist** (the top token of every step, concatenated: the "silent text"), the first steps' mixtures, entropy per step and tokens in play (exp H), `--deny words.txt` content flags (matched against the gist and every step's top tokens; exit code 3 if flagged), and `--json` per message.
+- `--selftest N` checks the fast decoder on known mixtures of real embedding rows.
+
+Test bed: replay mode reproduces every honest transcript bit for bit and marks a tampered one; the deny list flags exactly the messages containing the term; the self-test recovers the top token of 200/200 concentrated mixtures (whole support 36%, 128-dimensional embeddings). Fast mode agrees poorly with replay on the random test model (6%), whose mixtures are nearly uniform over 50 tokens (3.9 nats); real soft tokens are 0.2–0.9 nats in 1,536 dimensions, so `m7_test.sh` measures the real agreement.
+
+### M8: per-layer KV calibration (`nl_calib`, `nl_audit --calib`) and the larger model
+
+Honest cross-backend KV drift is uneven across layers (M4: noisiest layer 3.07e-4, whole payload 2.42e-5), so one threshold for every layer is set by the noisiest layer, and a whole-payload threshold dilutes a single layer by about √layers. `nl_calib` reads honest audit reports from a cross-backend auditor and writes **one threshold per layer for K and V** (`margin × honest max`, default 2×); `nl_audit --calib file` enforces them and names the offending layer.
+
+```bash
+./nl_audit -m MODEL --ledger honest.ledger --inputs honest.inputs --ngl 0 -t 12 --report honest.csv   # cross-backend
+./nl_calib -o honest.cal honest.csv
+./nl_audit -m MODEL --ledger L --inputs I --ngl 0 -t 12 --calib honest.cal
+```
+
+Test bed (28-layer test model, synthetic honest drift spreading 28× across layers): a liar poisoning layer 5 by 0.08% passes the whole-payload rule and a single all-layer threshold, and **fails with the per-layer calibration** (`worst layer ... in V5`); honest messages pass with it. `m8_sweep.sh` measures the real version: calibration from 50 honest messages, false alarms on 20 held-out ones, and a detection table for single-layer liars at layers 0, 5, 15, 27 × ε 0.05–0.3%, with and without calibration; optionally a larger model (strict and tolerant audits, a small liar, the split task).
+
 ## Milestone 5: zero-copy shared-memory transport (`nl_shm`, `nl_recv`, `nl_ringbench`, `m5_test.sh`)
 
 Agents in separate processes exchange signed latent messages through one memory-mapped file, in `/dev/shm` or on hugetlbfs, in the style of Firedancer's tango layer:
@@ -133,7 +176,7 @@ Without verification the ring delivers a message 2.8 ms after it is ready to sig
 **Wire format v3.** New fields use the reserved space: `payload_fmt`, `backend_id`, `backend_desc`; the signature domain is now version-specific. v2 ledgers from v0.1 still parse, verify and audit. `nl_tx_layout`/`nl_tx_finalize` build and sign a message in a caller's buffer (used by the ring).
 
 ```bash
-make test          # 58 unit checks, no model: NLKV conversion, v3 messages, chain, ring across processes
+make test          # unit checks, no model: NLKV conversion, v3 messages, chain, ring across processes
 make test-asan     # the same under AddressSanitizer + UBSan
 ./m4_test.sh       # on the Mac Pro: same-backend recognition, calibration, small/one-step/layer liars
 ```
