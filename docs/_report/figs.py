@@ -233,3 +233,29 @@ def fig_transport():
             b.append(f'<line x1="{xn:.1f}" y1="{y-3}" x2="{xn:.1f}" y2="{y+23}" style="stroke:var(--warm);stroke-width:2.5"/>')
     return svg(1000, 34 + len(rows) * 34 + 26, "".join(b),
                "Transport benchmark: throughput and median latency for the shared-memory ring, files and a pipe.")
+
+# ── Figure 8: single-layer KV poisoning, caught out of 10 (Mac Pro, v0.3) ──
+def fig_layer_grid():
+    layers = [0, 5, 15, 27]; eps = ["0.05%", "0.08%", "0.15%", "0.3%"]
+    panels = [("Whole-payload rule only", [[10,10,10,10],[0,0,0,0],[0,0,0,10],[0,0,0,0]]),
+              ("Per-layer thresholds, 2× honest max", [[10,10,10,10],[10,10,10,10],[10,10,10,10],[4,10,10,10]]),
+              ("Per-layer log-normal calibration (default)", [[10,10,10,10],[10,10,10,10],[10,10,10,10],[10,10,10,10]])]
+    CW, CH, X0, Y0, GAP = 58, 30, 86, 46, 44
+    PW = 4 * CW
+    b = []
+    for p, (title, grid) in enumerate(panels):
+        px = X0 + p * (PW + GAP)
+        b.append(T(px, 18, title, "f-gl"))
+        for j, e in enumerate(eps):
+            b.append(T(px + j * CW + CW / 2, Y0 - 8, e, "f-tk", "middle"))
+        for i, L in enumerate(layers):
+            if p == 0: b.append(T(X0 - 12, Y0 + i * CH + CH / 2 + 4, f"layer {L}", "f-cap", "end"))
+            for j in range(4):
+                v = grid[i][j]
+                col = "var(--loss)" if v == 0 else ("var(--warm)" if v < 10 else "var(--ok)")
+                op = 0.22 if v == 0 else (0.55 if v < 10 else 0.6)
+                x, y = px + j * CW, Y0 + i * CH
+                b.append(f'<rect x="{x+1}" y="{y+1}" width="{CW-2}" height="{CH-2}" rx="2" style="fill:{col};opacity:{op}"/>')
+                b.append(T(x + CW / 2, y + CH / 2 + 4, f"{v}/10", "f-tk", "middle", 'style="fill:var(--ink)"'))
+    b.append(T(X0, Y0 + 4 * CH + 22, "ε: relative size of the poisoning, applied to one layer only. Held-out honest messages: 0/20, 1/20 and 0/20 false alarms.", "f-sub"))
+    return svg(1000, Y0 + 4 * CH + 34, "".join(b), "Detection of single-layer KV poisoning by layer and size under three KV rules.")

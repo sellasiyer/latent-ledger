@@ -152,7 +152,19 @@ Honest cross-backend KV drift is uneven across layers (M4: noisiest layer 3.07e-
 | 15 | 0 / **10** | 0 / **10** | 0 / **10** | 10 / 10 |
 | 27 | 0 / 4 | 0 / **10** | 0 / **10** | 0 / **10** |
 
-(caught out of 10: whole-payload rule only / with per-layer calibration). Per-layer calibration catches single-layer poisoning the whole-payload rule misses entirely, down to 0.05% in layers 5 and 15. **But it raised 1 false alarm on 20 held-out honest messages.** The cause is statistical: each message faces 56 per-layer tests, and a fresh honest message exceeds at least one of 56 sample maxima (from 50 samples) about two times in three; 2× covers most of that tail, not all. `nl_calib` now fits a log-normal per layer and sets each threshold for a family-wise false-alarm target (`--fa 1e-3` by default, z = 4.13 per test); `--eval` re-judges an audit report against any calibration, and `m8_recal.sh` compares the methods on the existing sweep without re-sending.
+(caught out of 10: whole-payload rule only / with per-layer thresholds at 2× honest max). Per-layer thresholds catch single-layer poisoning the whole-payload rule misses entirely, **but 2× max raised 1 false alarm on 20 held-out honest messages** (K of layer 0 at 1.03× its threshold). The cause is statistical: each message faces 56 per-layer tests, and a fresh honest message exceeds at least one of 56 sample maxima (from 50 samples) about two times in three.
+
+**The fix, measured (`m8_recal.sh`, same audits judged under each rule):** `nl_calib` now fits a log-normal to each layer's honest errors and sets the threshold for a family-wise false-alarm target of 10⁻³ over all 56 tests (z = 4.13), never below 1.5× the honest max. The fit raised 2 of 56 thresholds (including K0); the other 54 sit at 1.5× max.
+
+| KV rule | false alarms (of 20 held-out) | liars caught (of 160) | layer 27 at 0.05% |
+|---|---|---|---|
+| whole payload only | 0 | 50 | 0/10 |
+| per layer, 2× max | 1 | 154 | 4/10 |
+| per layer, 3× max | 0 | 130 | 0/10 |
+| per layer, log-normal 10⁻² | 1 | 160 | 10/10 |
+| **per layer, log-normal 10⁻³ (default)** | **0** | **160** | **10/10** |
+
+A flat 3× margin removes the false alarm but loses 30 detections; the fit spends margin only where a layer's honest tail needs it. Caveat: 20 held-out messages bound the false-alarm rate only to about 14% at 95% confidence; the 10⁻³ target relies on the log-normal tail holding.
 
 Test bed (28-layer test model, synthetic honest drift): the layer-5 liar passes the whole-payload rule and a single all-layer threshold, and fails with the per-layer calibration; `--eval` reproduces `nl_audit --calib` verdicts exactly.
 

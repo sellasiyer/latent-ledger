@@ -6,7 +6,7 @@ Other work authenticates the *transport* of latent messages (hidden states, KV c
 
 **[Animated architecture diagram →](https://sellasiyer.github.io/latent-ledger/)** (source: [`docs/index.html`](docs/index.html))
 
-📄 **Technical report:** [Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents](https://sellasiyer.github.io/latent-ledger/paper) · [PDF v0.2](docs/latent-ledger-v0.2.pdf) · [v0.1](docs/latent-ledger-v0.1.pdf) (source: [`docs/paper.html`](docs/paper.html))
+📄 **Technical report:** [Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents](https://sellasiyer.github.io/latent-ledger/paper) · [PDF v0.3](docs/latent-ledger-v0.3.pdf) · [v0.2](docs/latent-ledger-v0.2.pdf) · [v0.1](docs/latent-ledger-v0.1.pdf) (source: [`docs/paper.html`](docs/paper.html))
 
 ## What it does
 
@@ -82,7 +82,7 @@ No GPU or model at hand? `src/scripts/make_tiny_model.py` writes a tiny random-w
 
 Research prototype. Single model family, single machine, modest sample sizes. See the report's limitations section.
 
-- **v0.3** (measured on the Mac Pro, Dec 10): batched agents, 2.1× throughput at batch 8, exact replay with committed batch shape (M6); a soft-token inspector that reads latent messages back as the sender's reasoning, with fast mode matching exact replay on 99.8% of steps (M7); per-layer KV calibration that catches single-layer poisoning down to 0.05% where the whole-payload rule catches none (M8; false-alarm calibration being finalized with `m8_recal.sh`).
+- **v0.3** (measured on the Mac Pro, Dec 10): batched agents, 2.1× throughput at batch 8, exact replay with committed batch shape (M6); a soft-token inspector that reads latent messages back as the sender's reasoning, with fast mode matching exact replay on 99.8% of steps (M7); per-layer KV calibration with a log-normal tail model that catches all 160 single-layer poisoning attacks down to 0.05% (whole-payload rule: 50) with no false alarms on 20 held-out honest messages (M8). Report §8.
 
 ## Third-party code
 

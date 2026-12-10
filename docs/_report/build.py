@@ -8,7 +8,7 @@ sys.path.insert(0, here)
 import figs
 s = open(os.path.join(here, "paper.tpl.html")).read()
 F = {"FIG1": figs.fig_overview(), "FIG2": figs.fig_layout(), "FIG3": figs.fig_replay(),
-     "FIG4": figs.fig_split(), "FIG5": figs.fig_where(), "FIG6": figs.fig_margins(), "FIG7": figs.fig_transport()}
+     "FIG4": figs.fig_split(), "FIG5": figs.fig_where(), "FIG6": figs.fig_margins(), "FIG7": figs.fig_transport(), "FIG8": figs.fig_layer_grid()}
 for k, v in F.items(): s = s.replace("{{%s}}" % k, v)
 s = re.sub(r"\{\{c(\d+)\}\}", lambda m: f'<a class="cite" href="#r{m.group(1)}">[{m.group(1)}]</a>', s)
 assert "{{" not in s, re.findall(r"\{\{\w+\}\}", s)

@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents</title>
-<meta name="description" content="Technical report v0.2. A wire format and C toolchain on llama.cpp that verifies the computation behind latent messages between LLM agents, not just their transport.">
+<meta name="description" content="Technical report v0.3. A wire format and C toolchain on llama.cpp that verifies the computation behind latent messages between LLM agents, not just their transport.">
 <meta name="author" content="Sella Iyer">
 <meta name="citation_title" content="Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents">
 <meta name="citation_author" content="Iyer, Sella">
 <meta name="citation_publication_date" content="2026/12/09">
-<meta name="citation_technical_report_number" content="v0.2">
-<meta name="citation_pdf_url" content="https://sellasiyer.github.io/latent-ledger/latent-ledger-v0.2.pdf">
+<meta name="citation_technical_report_number" content="v0.3">
+<meta name="citation_pdf_url" content="https://sellasiyer.github.io/latent-ledger/latent-ledger-v0.3.pdf">
 <style>
 @font-face{font-family:"Plex Serif";src:url(fonts/ibm-plex-serif-latin-400-normal.woff2) format("woff2");font-weight:400;font-style:normal;font-display:swap}
 @font-face{font-family:"Plex Serif";src:url(fonts/ibm-plex-serif-latin-400-italic.woff2) format("woff2");font-weight:400;font-style:italic;font-display:swap}
@@ -155,21 +155,22 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
 <body>
 
 <div class="topbar"><div class="in">
-  <b>Latent Ledger</b><span class="hide-s" style="color:var(--ink3)">technical report v0.2</span>
+  <b>Latent Ledger</b><span class="hide-s" style="color:var(--ink3)">technical report v0.3</span>
   <span class="sp"></span>
   <a href="./">Architecture diagram</a>
-  <a href="latent-ledger-v0.2.pdf">PDF</a>
+  <a href="latent-ledger-v0.3.pdf">PDF</a>
   <a class="hide-s" href="https://github.com/sellasiyer/latent-ledger">GitHub</a>
 </div></div>
 
 <div class="page"><article class="sheet">
 
 <header class="col">
-  <p class="kicker">Technical report v0.2 · December 2026 · v0.1 extended with §7</p>
+  <p class="kicker">Technical report v0.3 · December 2026 · v0.1 extended with §7 (v0.2) and §8 (v0.3)</p>
   <h1>Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents</h1>
   <p class="meta"><b>Sella Iyer</b> · Independent</p>
   <p class="links noprint">
-    <a href="latent-ledger-v0.2.pdf">Download PDF</a>
+    <a href="latent-ledger-v0.3.pdf">Download PDF</a>
+    <a href="latent-ledger-v0.2.pdf">v0.2 PDF</a>
     <a href="latent-ledger-v0.1.pdf">v0.1 PDF</a>
     <a href="./">Animated architecture diagram</a>
     <a href="https://github.com/sellasiyer/latent-ledger">Code and data on GitHub</a>
@@ -204,6 +205,12 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
       llama.cpp's internal format. A Firedancer-style shared-memory ring carries messages between agent
       processes with zero copies at 1.04&nbsp;GB/s, against 0.72–0.81&nbsp;GB/s for files and pipes, and the
       receiving agent's accuracy over the ring (16/30, 68/78 facts) is identical to the in-process result.</p>
+    <p><strong>Version 0.3</strong> (§8) batches agents: 2.1× throughput at 8 sequences per pass, with bits that do not
+      depend on what else is in a pass but do depend on its size, which each message therefore commits to. An inspector
+      reads latent messages back as the sender's reasoning, and decoding from the transmitted vectors alone matches exact
+      replay on 399 of 400 steps. A per-layer KV calibration with a log-normal tail model catches all 160 single-layer
+      poisoning attacks down to 0.05%, against 50 for the whole-payload rule, with no false alarms on 20 held-out honest
+      messages.</p>
     <p class="kw"><b>Keywords:</b> latent communication · multi-agent LLM systems · KV cache · verifiable
       inference · replay audit · Ed25519 · BLAKE3 · llama.cpp</p>
   </section>
@@ -216,9 +223,10 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
     <li><a href="#s5"><span class="n">5</span>Implementation</a></li>
     <li><a href="#s6"><span class="n">6</span>Results</a></li>
     <li><a href="#s7"><span class="n">7</span>Version 0.2</a></li>
-    <li><a href="#s8"><span class="n">8</span>Discussion and limitations</a></li>
-    <li><a href="#s9"><span class="n">9</span>Reproducibility</a></li>
-    <li><a href="#s10"><span class="n">10</span>Future work</a></li>
+    <li><a href="#s8"><span class="n">8</span>Version 0.3</a></li>
+    <li><a href="#s9"><span class="n">9</span>Discussion and limitations</a></li>
+    <li><a href="#s10"><span class="n">10</span>Reproducibility</a></li>
+    <li><a href="#s11"><span class="n">11</span>Future work</a></li>
     <li><a href="#refs"><span class="n"></span>References</a></li>
   </ol></nav>
 </header>
@@ -261,9 +269,11 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
     bit-exact; hidden-state commitments alone miss emission lies; and cross-backend drift is heavy-tailed, which makes
     whole-message tests about 10× more sensitive than per-step ones.</li>
   <li><strong>A working, dependency-light C implementation</strong> on llama.cpp, with vendored, test-vector-verified
-    cryptography and scripts that reproduce every number in this report (§5, §9).</li>
+    cryptography and scripts that reproduce every number in this report (§5, §10).</li>
   <li><strong>v0.2: automatic same-backend strict audits, a canonical KV layout, and a zero-copy shared-memory
     transport</strong> between agent processes, with measurements on the same machine (§7).</li>
+  <li><strong>v0.3: batched agents with committed batch shape, a soft-token inspector, and per-layer KV calibration</strong>,
+    measured on the same machine (§8).</li>
 </ol>
 <p>We do not claim novelty for hash-chaining or Ed25519-signing agent records; both are well established, including in
   IETF drafts for agent audit logs {{c7}} {{c8}}. The contribution is applying signed, replay-verifiable records to
@@ -322,7 +332,7 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
 </ol>
 <p><strong>Out of scope.</strong> An agent that <em>honestly</em> computes a harmful message from a malicious prompt
   passes every check here: the computation is honest, the inputs are bad. Detecting that requires content-level
-  inspection (§8). Confidentiality of latent payloads is also out of scope {{c11}}.</p>
+  inspection (§9). Confidentiality of latent payloads is also out of scope {{c11}}.</p>
 </section>
 
 <!-- ════════════════ 4 ════════════════ -->
@@ -496,7 +506,7 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
 <div class="callout warn"><p><strong>Qualification.</strong> The soft-token mixtures have low entropy, 0.2–0.9 nats per
   step. Each latent step therefore carries roughly one token's worth of content and costs one forward pass.
   Training-free soft-token latents behave like <strong>silent text</strong>: they save time only when they use fewer
-  steps than text uses words. More information per step likely requires a trained adapter (§8).</p></div>
+  steps than text uses words. More information per step likely requires a trained adapter (§9).</p></div>
 
 <h3 id="s6-2"><span class="n">6.2</span>Replay drift, and why checking hidden states is not enough</h3>
 <p>Setup: 10 problems × 40 latent steps. The sender runs on GPU 1; auditors replay teacher-forced on GPU 0 and on the
@@ -622,7 +632,7 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
     <tr><td>One-step liar: step 39 at 0.3%</td><td class="fail">10/10 FAIL: 1/40 steps differ</td><td class="na">not run</td></tr>
     <tr><td>Single-layer KV liar: layer 5, ε = 0.08%</td><td class="fail">10/10 FAIL: payload differs</td><td class="pass">10/10 PASS tolerant (§7.2)</td></tr>
   </tbody></table></div>
-<div class="callout"><p>The cross-backend gap of §8 is real on this hardware: a liar touching a quarter of the steps by
+<div class="callout"><p>The cross-backend gap of §9 is real on this hardware: a liar touching a quarter of the steps by
   0.2% passes every tolerant test. With backend identity in the message, an auditor on matching hardware is selected
   automatically and catches it, along with a single step changed by 0.3%. Auditors on other hardware still have the
   gap.</p></div>
@@ -695,9 +705,104 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
   queueing behind its answer generation, not transport.</p>
 </section>
 
+<!-- ════════════════ 8 (v0.3) ════════════════ -->
+<section class="col">
+<h2 id="s8"><span class="n">8</span>Version 0.3: batched agents, an inspector, per-layer calibration</h2>
+<p>Version 0.3 adds three things: many agents per forward pass, a way to read latent messages, and KV thresholds that
+  follow each layer's honest drift. Same Mac Pro, model and settings as §6 and §7; the sender runs on GPU&nbsp;1.</p>
+
+<h3 id="s8-1"><span class="n">8.1</span>Batched agents</h3>
+<p>A batched sender holds B sequences in one context with a unified KV cache, so each sequence still exports as one
+  canonical NLKV payload. Prompts are prefilled one sequence at a time; then each latent step is a single forward pass
+  carrying one embedding row per problem, in slot order. Every message keeps its own transcript, payload, signature and
+  chain position, and commits to its <strong>batch composition</strong>: the number of sequences in the context, the
+  number in its group, the group, its slot, and the context size per sequence. The auditor replays messages that shared
+  passes together, in a context of the same shape and with rows in the committed order, padding missing members with
+  copies. The batch configuration is part of the backend identity, so the strict exact tier applies.</p>
+<div class="tw"><table>
+  <caption><b>Table 13.</b> Sender throughput, 32 problems × 40 latent steps, GPU 1.</caption>
+  <thead><tr><th>Sender</th><th class="n">Messages/s</th><th class="n">Speed-up</th></tr></thead>
+  <tbody>
+    <tr><td>Unbatched</td><td class="n">0.61</td><td class="n">1.0×</td></tr>
+    <tr><td>Batch 4</td><td class="n">1.17</td><td class="n">1.9×</td></tr>
+    <tr class="em"><td>Batch 8</td><td class="n">1.29</td><td class="n">2.1×</td></tr>
+    <tr><td>Batch 16</td><td class="n">1.17</td><td class="n">1.9×</td></tr>
+  </tbody></table></div>
+<p>The gain flattens at 8 because only the latent steps are batched: prompts are still prefilled one sequence at a time,
+  and each message is exported, converted and signed in turn. The batch-8 ledger passes 32/32 strict exact audits on
+  GPU&nbsp;0 in its committed composition and 32/32 tolerant audits on the CPU; a batched liar (0.2% on 10 of 40 steps)
+  fails 32/32 on GPU&nbsp;0. Over the shared-memory ring, Agent&nbsp;B answers 14/30 split-task problems with 64/78 hidden
+  facts from a batch-8 sender, against 16/30 and 68/78 unbatched: the bits differ (see below), so a few greedy answers
+  flip, a difference within noise at n&nbsp;=&nbsp;30.</p>
+<div class="callout"><p><strong>Finding: content-invariant, shape-dependent.</strong> Replaying each batched message with
+  the rows reversed, or in a pass filled with copies of itself, reproduced every bit (32/32 and 32/32). Yet batched and
+  unbatched messages for the same problems were identical for 0/32. On this backend a sequence's result depends on how
+  many rows a pass has, not on what the other rows contain. So the batch size must be committed, and an auditor needs only
+  that, not the other members' inputs.</p></div>
+
+<h3 id="s8-2"><span class="n">8.2</span>A soft-token inspector</h3>
+<p>Replay proves a message was honestly computed from its inputs; it says nothing about whether the content is
+  acceptable (§9). Soft-token latents can be read back, because every emitted vector is a mixture of real token
+  embeddings (equation 2). The inspector has two modes. <strong>Replay</strong> re-runs the sender's model on the
+  committed inputs and reads the exact mixture at each step from the logits, and also reports whether each recomputed
+  vector matches the transcript. <strong>Fast</strong> mode needs neither inputs nor a forward pass: it recovers each
+  mixture from the transmitted vector alone, taking cosine candidates over the embedding table and fitting non-negative
+  weights by least squares. Both produce a <em>gist</em> (the top token of every step, concatenated), per-step mixtures,
+  entropy, and flags against a deny list.</p>
+<pre><code>gist of a 40-step latent message (exact replay):
+"To solve this problem we need step the steps:\n\n1. Calculate the total number of eggs laid per day:
+ 16 eggs/dayday\n2. Subtract the eggs eaten for breakfast: 1"</code></pre>
+<div class="tw"><table>
+  <caption><b>Table 14.</b> Inspector results, 10 messages per row unless stated.</caption>
+  <thead><tr><th>Check</th><th>Result</th></tr></thead>
+  <tbody>
+    <tr><td>Honest transcripts, replay mode</td><td class="pass">10/10 consistent: every step bit-identical to the replay</td></tr>
+    <tr class="em"><td>Fast mode vs exact replay, top token per step</td><td>399/400 steps (99.8%); 100% within fast mode's top 3</td></tr>
+    <tr><td>Fast-mode self-test, 200 known mixtures of 1–5 embedding rows</td><td>top token 200/200; whole support 70/200</td></tr>
+    <tr><td>Deny list with a term from the gists / an unrelated term</td><td>9/10 flagged / 0/10 flagged</td></tr>
+    <tr><td>Emission liar (1% from step 10), replay mode</td><td class="fail">NOT consistent: 10/40 steps match (those before tampering)</td></tr>
+    <tr><td>Entropy per latent step at 40 / 120 / 200 steps</td><td>0.63 / 0.46 / 0.51 nats: about 1.6–1.9 tokens in play</td></tr>
+  </tbody></table></div>
+<div class="callout warn"><p><strong>Readable cuts both ways.</strong> The silent channel reads as the sender's reasoning,
+  one token per step, and fast mode reads it from the wire with nothing but the model's embedding table. That makes
+  content review possible without the inputs; it also means soft-token messages offer no confidentiality against anyone
+  holding the same model. Confidentiality needs encryption or methods such as LCGuard {{c11}}.</p></div>
+
+<h3 id="s8-3"><span class="n">8.3</span>Per-layer KV calibration</h3>
+<p>Over 50 honest messages audited on the CPU, honest KV drift spans 54× across layers, from 1.1×10⁻⁵ (K of layer 0) to
+  5.9×10⁻⁴ (V of layer 10), while the whole payload stays below 3.4×10⁻⁵. Each layer's K and V now get their own
+  threshold. The first attempt, twice the honest maximum per layer, raised a false alarm on 1 of 20 held-out honest
+  messages (K of layer 0 at 1.03× its threshold). The cause is statistical: every message faces 56 per-layer tests at
+  once, and a fresh honest message exceeds at least one of 56 maxima taken from 50 samples about two times in three.</p>
+<p>The default method therefore fits a log-normal to each layer's honest errors and sets its threshold at the quantile
+  that gives a family-wise false-alarm target of 10⁻³ across all 56 tests (z&nbsp;=&nbsp;4.13 per test), never below 1.5×
+  the honest maximum. The fit raised 2 of the 56 thresholds, including the one that had tripped; the other 54 sit at 1.5×
+  the maximum, below the 2× of the first attempt. Every calibration below was judged against the same audit reports
+  (<code>nl_calib --eval</code>), without re-sending.</p>
+</section>
+<figure class="wide" id="fig8">{{FIG8}}
+  <figcaption><b>Figure 8.</b> Single-layer KV poisoning, 10 messages per cell, CPU auditor. Each liar perturbs the f16
+    values of one layer's K and V by up to ε. Green: all caught; amber: some; red: none.</figcaption></figure>
+<section class="col">
+<div class="tw"><table>
+  <caption><b>Table 15.</b> KV rules compared on the same audits: 20 held-out honest messages and 160 single-layer liars
+    (layers 0, 5, 15, 27 × ε 0.05–0.3%, 10 each).</caption>
+  <thead><tr><th>KV rule</th><th class="n">False alarms (of 20)</th><th class="n">Liars caught (of 160)</th><th class="n">Layer 27 at 0.05%</th></tr></thead>
+  <tbody>
+    <tr><td>Whole payload only (10⁻⁴)</td><td class="n">0</td><td class="n">50</td><td class="n">0/10</td></tr>
+    <tr><td>Per layer, 2× honest max</td><td class="n">1</td><td class="n">154</td><td class="n">4/10</td></tr>
+    <tr><td>Per layer, 3× honest max</td><td class="n">0</td><td class="n">130</td><td class="n">0/10</td></tr>
+    <tr><td>Per layer, log-normal, family-wise 10⁻²</td><td class="n">1</td><td class="n">160</td><td class="n">10/10</td></tr>
+    <tr class="em"><td>Per layer, log-normal, family-wise 10⁻³ (default)</td><td class="n">0</td><td class="n">160</td><td class="n">10/10</td></tr>
+  </tbody></table></div>
+<div class="callout"><p>With the tail modeled per layer, the cross-backend KV check catches single-layer poisoning down
+  to 0.05% in every layer tested, where the whole-payload rule catches it only in layer 0. Raising a flat margin (3×)
+  removes the false alarm but loses 30 detections; the fit spends margin only where a layer's honest tail needs it.</p></div>
+</section>
+
 <!-- ════════════════ 7 ════════════════ -->
 <section class="col">
-<h2 id="s8"><span class="n">8</span>Discussion and limitations</h2>
+<h2 id="s9"><span class="n">9</span>Discussion and limitations</h2>
 <p><strong>Where the lie lives.</strong> For latent messages, the emission step (logits → transmitted vector) is part of
   what must be verified. A scheme that commits only to hidden states, as in TOPLOC-style inference checks, leaves that
   step open; our emission tamperer passes those checks.</p>
@@ -706,21 +811,24 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
   <strong>1–15 of 40 steps, each by 0.03–0.5%</strong>, passes the tolerant tier, and §7.1 confirms it for 0.2% on 10
   steps. Audit on the sender's backend when possible.</p>
 <p><strong>Honest computation on bad inputs.</strong> Replay proves a message was honestly computed from its committed
-  inputs. It does not prove those inputs were benign. Content-level inspection is a separate layer. Soft-token latents
-  can be decoded back into their top-k token mixtures, which makes a readable inspector trace possible; that is future
-  work.</p>
+  inputs. It does not prove those inputs were benign. Content-level inspection is a separate layer; for soft-token
+  latents the inspector of §8.2 provides one, but a deny list over a gist is shallow, and it reads only what the model
+  emitted, not what a reader might infer from it.</p>
 <p><strong>The auditor needs the inputs.</strong> The ledger carries only the input commitment. The inputs must reach
   the auditor over a trusted path, and they may be sensitive.</p>
 <p><strong>KV format and per-layer thresholds.</strong> v0.1 compared llama.cpp's internal state blob; v0.2 uses the
-  canonical NLKV layout (§7.2), which supports f16 caches only. Cross-backend detection of poisoning confined to one
-  layer needs per-layer thresholds calibrated layer by layer, which we have not yet done.</p>
+  canonical NLKV layout (§7.2), which supports f16 caches only. Per-layer thresholds (§8.3) were validated on only 20
+  held-out honest messages: zero false alarms there bounds the rate only to about 14% at 95% confidence, and the 10⁻³
+  target relies on the log-normal fit holding in the tail. A larger held-out set is needed before trusting the target.</p>
+<p><strong>Batching.</strong> Results depend on the size of each pass (§8.1), so batched and unbatched replays are not
+  interchangeable; whether content-invariance holds on other backends is untested. Prompt prefill is not yet batched.</p>
 <p><strong>Trust in zero-copy reading.</strong> A reader that verifies a message in shared memory and then uses it
   trusts the sender not to rewrite it in between. The ring prevents accidental reuse, not a malicious sender; such
   readers should copy first.</p>
 <p><strong>Scale and generality.</strong> These results come from one model family at 1.5B (plus development runs at
   0.5B), one machine, one task family, and modest samples: 30 split-task problems, and 50 honest plus 20 per liar
-  setting in the sweeps, 10 per setting in §7. Thresholds should be recalibrated for other models and backends, and with
-  larger samples.</p>
+  setting in the sweeps, 10 per setting in §7 and §8. Thresholds should be recalibrated for other models and backends,
+  and with larger samples. The larger-model run of the M8 sweep (Qwen2.5-3B) is scripted but not yet done.</p>
 <p><strong>Latent efficiency.</strong> Our training-free soft-token channel works but behaves like silent text (§6.1).
   The verification design does not depend on this: it applies to any latent payload that the sender's model
   deterministically produces from committed inputs.</p>
@@ -728,7 +836,7 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
 
 <!-- ════════════════ 8 ════════════════ -->
 <section class="col">
-<h2 id="s9"><span class="n">9</span>Reproducibility</h2>
+<h2 id="s10"><span class="n">10</span>Reproducibility</h2>
 <p>Everything needed is in <a href="https://github.com/sellasiyer/latent-ledger/tree/main/src"><code>src/</code></a>;
   <code>src/README.md</code> documents every tool and option.</p>
 <pre><code>cd src
@@ -738,22 +846,26 @@ make               # all tools; vendored crypto; needs llama.cpp at ~/src/llama.
 ./drift_test.sh    # §6.2  replay drift
 ./m2_test.sh       # §6.3  14-check attack matrix
 ./m3_sweep.sh      # §6.4  false alarms and detection curves (~35 minutes)
-make test          #       58 unit checks, no model needed (NLKV, wire format v3, ring)
+make test          #       66 unit checks, no model needed (NLKV, wire format v3, ring, batch fields)
 ./m4_test.sh       # §7.1, §7.2  backend identity, strict tier, per-layer KV
 ./m5_test.sh       # §7.3  transport benchmark and the live four-process run
+./m6_test.sh       # §8.1  batching throughput, exact replay, batch invariance
+./m7_test.sh       # §8.2  inspector: replay and fast mode, flags, density
+./m8_sweep.sh      # §8.3  calibration and the single-layer liar grid (~45 minutes)
+./m8_recal.sh m8_* # §8.3  compare KV rules on an existing sweep (Table 15)
 ./neuralese -m MODEL -d data/gsm8k_test.jsonl -n 30 --split \
     --modes single,text,kvlat --latent-steps 200          # §6.1</code></pre>
 </section>
 
 <!-- ════════════════ 9 ════════════════ -->
 <section class="col">
-<h2 id="s10"><span class="n">10</span>Future work</h2>
+<h2 id="s11"><span class="n">11</span>Future work</h2>
 <ul>
-  <li>Per-layer KV thresholds calibrated layer by layer, for cross-backend detection of single-layer poisoning.</li>
+  <li>Batched prompt prefill, the next throughput limit after §8.1.</li>
+  <li>Validating the per-layer calibration on a larger held-out honest set, and on other backends.</li>
   <li>Carrying the same signed messages between machines (RDMA transfer engines such as Mooncake or NIXL).</li>
-  <li>Batched agents (64 sequences per pass, measured at about 6× throughput on this hardware for Qwen2.5-0.5B).</li>
-  <li>A soft-token <strong>inspector</strong> for content-level review of latent messages.</li>
-  <li>Larger models and other backends; trained adapters for denser latent steps.</li>
+  <li>Larger models (the Qwen2.5-3B sweep is scripted) and trained adapters for denser latent steps, with the inspector
+    as a check on what such adapters carry.</li>
 </ul>
 
 <h2 id="ack">Acknowledgments</h2>
@@ -790,14 +902,14 @@ make test          #       58 unit checks, no model needed (NLKV, wire format v3
   author      = {Iyer, Sella},
   year        = {2026},
   month       = dec,
-  number      = {v0.2},
+  number      = {v0.3},
   type        = {Technical report},
   url         = {https://sellasiyer.github.io/latent-ledger/paper}
 }</code></pre>
 </section>
 </article>
 
-<footer class="noprint">Latent Ledger · technical report v0.2 · <a href="./">architecture diagram</a> ·
+<footer class="noprint">Latent Ledger · technical report v0.3 · <a href="./">architecture diagram</a> ·
   <a href="https://github.com/sellasiyer/latent-ledger">source</a> · IBM Plex fonts under the SIL Open Font License</footer>
 </div>
 </body>
