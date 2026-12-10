@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents</title>
-<meta name="description" content="Technical report v0.1. A wire format and C toolchain on llama.cpp that verifies the computation behind latent messages between LLM agents, not just their transport.">
+<meta name="description" content="Technical report v0.2. A wire format and C toolchain on llama.cpp that verifies the computation behind latent messages between LLM agents, not just their transport.">
 <meta name="author" content="Sella Iyer">
 <meta name="citation_title" content="Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents">
 <meta name="citation_author" content="Iyer, Sella">
 <meta name="citation_publication_date" content="2026/12/09">
-<meta name="citation_technical_report_number" content="v0.1">
-<meta name="citation_pdf_url" content="https://sellasiyer.github.io/latent-ledger/latent-ledger-v0.1.pdf">
+<meta name="citation_technical_report_number" content="v0.2">
+<meta name="citation_pdf_url" content="https://sellasiyer.github.io/latent-ledger/latent-ledger-v0.2.pdf">
 <style>
 @font-face{font-family:"Plex Serif";src:url(fonts/ibm-plex-serif-latin-400-normal.woff2) format("woff2");font-weight:400;font-style:normal;font-display:swap}
 @font-face{font-family:"Plex Serif";src:url(fonts/ibm-plex-serif-latin-400-italic.woff2) format("woff2");font-weight:400;font-style:italic;font-display:swap}
@@ -155,21 +155,22 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
 <body>
 
 <div class="topbar"><div class="in">
-  <b>Latent Ledger</b><span class="hide-s" style="color:var(--ink3)">technical report v0.1</span>
+  <b>Latent Ledger</b><span class="hide-s" style="color:var(--ink3)">technical report v0.2</span>
   <span class="sp"></span>
   <a href="./">Architecture diagram</a>
-  <a href="latent-ledger-v0.1.pdf">PDF</a>
+  <a href="latent-ledger-v0.2.pdf">PDF</a>
   <a class="hide-s" href="https://github.com/sellasiyer/latent-ledger">GitHub</a>
 </div></div>
 
 <div class="page"><article class="sheet">
 
 <header class="col">
-  <p class="kicker">Technical report v0.1 · December 2026</p>
+  <p class="kicker">Technical report v0.2 · December 2026 · v0.1 extended with §7</p>
   <h1>Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents</h1>
   <p class="meta"><b>Sella Iyer</b> · Independent</p>
   <p class="links noprint">
-    <a href="latent-ledger-v0.1.pdf">Download PDF</a>
+    <a href="latent-ledger-v0.2.pdf">Download PDF</a>
+    <a href="latent-ledger-v0.1.pdf">v0.1 PDF</a>
     <a href="./">Animated architecture diagram</a>
     <a href="https://github.com/sellasiyer/latent-ledger">Code and data on GitHub</a>
     <a href="#cite">Cite</a>
@@ -197,6 +198,12 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
     <p>Signing costs about 3&nbsp;ms per 3.26&nbsp;MB message, against about 1.6&nbsp;s of compute. The channel
       carries real information: in a split-information task, a latent-only channel transfers 87% of the hidden
       facts and lifts the receiver from 7% to 53% accuracy (p&nbsp;≈&nbsp;1.2×10⁻⁴).</p>
+    <p><strong>Version 0.2</strong> (§7) commits each message to its sender's backend, so an auditor on the same
+      backend is recognized automatically and requires bit equality: a liar that the tolerant tier passes
+      (0.2% on 10 of 40 steps) fails 10/10 there. Payloads move to a canonical per-layer KV layout independent of
+      llama.cpp's internal format. A Firedancer-style shared-memory ring carries messages between agent
+      processes with zero copies at 1.04&nbsp;GB/s, against 0.72–0.81&nbsp;GB/s for files and pipes, and the
+      receiving agent's accuracy over the ring (16/30, 68/78 facts) is identical to the in-process result.</p>
     <p class="kw"><b>Keywords:</b> latent communication · multi-agent LLM systems · KV cache · verifiable
       inference · replay audit · Ed25519 · BLAKE3 · llama.cpp</p>
   </section>
@@ -208,9 +215,10 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
     <li><a href="#s4"><span class="n">4</span>Design</a></li>
     <li><a href="#s5"><span class="n">5</span>Implementation</a></li>
     <li><a href="#s6"><span class="n">6</span>Results</a></li>
-    <li><a href="#s7"><span class="n">7</span>Discussion and limitations</a></li>
-    <li><a href="#s8"><span class="n">8</span>Reproducibility</a></li>
-    <li><a href="#s9"><span class="n">9</span>Future work</a></li>
+    <li><a href="#s7"><span class="n">7</span>Version 0.2</a></li>
+    <li><a href="#s8"><span class="n">8</span>Discussion and limitations</a></li>
+    <li><a href="#s9"><span class="n">9</span>Reproducibility</a></li>
+    <li><a href="#s10"><span class="n">10</span>Future work</a></li>
     <li><a href="#refs"><span class="n"></span>References</a></li>
   </ol></nav>
 </header>
@@ -253,7 +261,9 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
     bit-exact; hidden-state commitments alone miss emission lies; and cross-backend drift is heavy-tailed, which makes
     whole-message tests about 10× more sensitive than per-step ones.</li>
   <li><strong>A working, dependency-light C implementation</strong> on llama.cpp, with vendored, test-vector-verified
-    cryptography and scripts that reproduce every number in this report (§5, §8).</li>
+    cryptography and scripts that reproduce every number in this report (§5, §9).</li>
+  <li><strong>v0.2: automatic same-backend strict audits, a canonical KV layout, and a zero-copy shared-memory
+    transport</strong> between agent processes, with measurements on the same machine (§7).</li>
 </ol>
 <p>We do not claim novelty for hash-chaining or Ed25519-signing agent records; both are well established, including in
   IETF drafts for agent audit logs <a class="cite" href="#r7">[7]</a> <a class="cite" href="#r8">[8]</a>. The contribution is applying signed, replay-verifiable records to
@@ -312,7 +322,7 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
 </ol>
 <p><strong>Out of scope.</strong> An agent that <em>honestly</em> computes a harmful message from a malicious prompt
   passes every check here: the computation is honest, the inputs are bad. Detecting that requires content-level
-  inspection (§7). Confidentiality of latent payloads is also out of scope <a class="cite" href="#r11">[11]</a>.</p>
+  inspection (§8). Confidentiality of latent payloads is also out of scope <a class="cite" href="#r11">[11]</a>.</p>
 </section>
 
 <!-- ════════════════ 4 ════════════════ -->
@@ -486,7 +496,7 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
 <div class="callout warn"><p><strong>Qualification.</strong> The soft-token mixtures have low entropy, 0.2–0.9 nats per
   step. Each latent step therefore carries roughly one token's worth of content and costs one forward pass.
   Training-free soft-token latents behave like <strong>silent text</strong>: they save time only when they use fewer
-  steps than text uses words. More information per step likely requires a trained adapter (§7).</p></div>
+  steps than text uses words. More information per step likely requires a trained adapter (§8).</p></div>
 
 <h3 id="s6-2"><span class="n">6.2</span>Replay drift, and why checking hidden states is not enough</h3>
 <p>Setup: 10 problems × 40 latent steps. The sender runs on GPU 1; auditors replay teacher-forced on GPU 0 and on the
@@ -582,28 +592,135 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
   auditing, not inline verification of every message.</p>
 </section>
 
+<!-- ════════════════ 7 (v0.2) ════════════════ -->
+<section class="col">
+<h2 id="s7"><span class="n">7</span>Version 0.2: same-backend audits, canonical KV, shared memory</h2>
+<p>Version 0.1 left three items open: the cross-backend gap had to be avoided by hand, payloads were tied to
+  llama.cpp's internal KV format, and messages moved only through files. Version 0.2 addresses each. Everything below
+  was measured on the same Mac Pro, model and settings as §6, with 10 messages per audit setting; the sender runs on
+  GPU&nbsp;1.</p>
+
+<h3 id="s7-1"><span class="n">7.1</span>Backend identity and the strict exact tier</h3>
+<p>Each message now commits to its sender's <strong>backend identity</strong>: <code>backend_id</code> is the BLAKE3
+  hash of a descriptor of everything that decides the floating-point bits of a replay. That covers the exact llama.cpp
+  and ggml build (the BLAKE3 of every loaded <code>libllama</code> and <code>libggml</code> file), the devices running
+  the model, the CPU feature set, and the context settings that change kernel shapes (offloaded layers, threads,
+  context and batch size, V layout). A short readable form goes into <code>backend_desc</code>. An auditor computes its
+  own descriptor. If the two match, the replay must be bit-identical everywhere (the <strong>strict exact
+  tier</strong>); otherwise the tolerant rule of §4.4 applies. The descriptor errs toward including too much: an extra
+  field can only move a pair of runs to the tolerant tier. The opposite error, equal descriptors with different bits,
+  would be a false alarm in strict mode; none occurred.</p>
+<p>The new fields use the header's reserved space (wire format v3), together with a payload-format field and a
+  version-specific signature domain. Version 2 ledgers still verify and audit.</p>
+<div class="tw"><table>
+  <caption><b>Table 10.</b> Strict exact tier, 10 messages per row, 40 steps. Same backend: GPU&nbsp;0. Different
+    backend: CPU. Errors quoted for the first message.</caption>
+  <thead><tr><th>Sender</th><th>Auditor on GPU 0 (recognized as the sender's backend)</th><th>Auditor on CPU (different backend)</th></tr></thead>
+  <tbody>
+    <tr><td>Honest</td><td class="pass">10/10 PASS exact; 10/10 recognized as the same backend across the two D700s</td><td class="pass">10/10 PASS tolerant (max 4.7×10⁻⁴, median 5.7×10⁻⁶, 3 steps &gt; 3×10⁻⁴)</td></tr>
+    <tr class="em"><td>Small liar: steps 30–39 at 0.2%</td><td class="fail">10/10 FAIL: 10/40 steps differ</td><td class="pass">10/10 PASS tolerant: max 2.0×10⁻³, median 6.3×10⁻⁵, 13 steps &gt; 3×10⁻⁴, every test under its threshold</td></tr>
+    <tr><td>One-step liar: step 39 at 0.3%</td><td class="fail">10/10 FAIL: 1/40 steps differ</td><td class="na">not run</td></tr>
+    <tr><td>Single-layer KV liar: layer 5, ε = 0.08%</td><td class="fail">10/10 FAIL: payload differs</td><td class="pass">10/10 PASS tolerant (§7.2)</td></tr>
+  </tbody></table></div>
+<div class="callout"><p>The cross-backend gap of §8 is real on this hardware: a liar touching a quarter of the steps by
+  0.2% passes every tolerant test. With backend identity in the message, an auditor on matching hardware is selected
+  automatically and catches it, along with a single step changed by 0.3%. Auditors on other hardware still have the
+  gap.</p></div>
+
+<h3 id="s7-2"><span class="n">7.2</span>Canonical KV layout and per-layer comparison</h3>
+<p>The payload is now <strong>NLKV</strong>, a fixed layout independent of llama.cpp's internal state format: a
+  64-byte header, the width of each layer, cell positions in ascending order, and for each layer the K rows and then the
+  V rows, f16, one row per cell, never transposed. The converter is the only code that knows llama.cpp's layout. It is
+  pinned to one commit, checks every field, and rejects what it does not understand: several streams, multi-sequence
+  cells, rotated or quantized caches, trailing bytes. Conversions only move bytes, so round trips are bit-exact, and the
+  same KV gives the same canonical bytes whether llama.cpp stored V transposed (flash attention off) or not. A receiver
+  probes its own context's layout and converts NLKV back on import. Signed messages therefore survive llama.cpp
+  upgrades that change the internal format; only the converter changes.</p>
+<p>NLKV also makes <strong>per-layer comparison</strong> possible. On the CPU, honest cross-backend drift is uneven
+  across layers: over 10 honest messages the worst layer reached 3.07×10⁻⁴ (V of layer 15), while the worst
+  whole-payload error was 2.42×10⁻⁵. For a liar that poisons only layer 5 by ε&nbsp;=&nbsp;0.08%, the strict tier sees
+  5.3×10⁻⁴ in that layer but only 1.2×10⁻⁵ over the whole payload, a dilution of about √28. Cross-backend, the
+  whole-payload error (2.5×10⁻⁵) is indistinguishable from honest drift, and layer 5 (5.5×10⁻⁴) stands out from that
+  layer's honest error but not from the noisiest honest layer. One per-layer threshold set at three times the worst
+  honest layer (9.2×10⁻⁴) therefore misses it.</p>
+<div class="callout warn"><p><strong>Finding.</strong> A whole-payload KV test cannot see poisoning confined to one
+  layer of a 28-layer model at this size, and a single per-layer threshold is set by the noisiest layer. Cross-backend
+  detection of single-layer poisoning needs thresholds calibrated layer by layer. On matching hardware the strict tier
+  catches it regardless.</p></div>
+
+<h3 id="s7-3"><span class="n">7.3</span>Zero-copy shared-memory transport</h3>
+<p>Agents in separate processes now exchange messages through one memory-mapped file in <code>/dev/shm</code> or on
+  hugetlbfs, built like Firedancer's tango layer. A ring of 64-byte fragment slots (sequence number, offset, size,
+  publish time, message id) indexes a data region. The sender builds each message <strong>in place</strong>: the KV
+  payload is converted straight into the slot, hashed and signed there, and published lock-free (the slot's sequence
+  number is written last, with release ordering). Readers map the data read-only and hash, verify and import each
+  message where it lies.</p>
+<p>Before the sender reuses bytes or slots it advances a reclaim mark, and readers check that mark before and after
+  using a message, as with a seqlock. <strong>Reliable</strong> readers return credits, so the sender never reuses
+  bytes they still hold; a reliable reader whose heartbeat goes stale stops holding it back. <strong>Best-effort</strong>
+  readers never slow the sender. When lapped, they discard what was overwritten, report the loss, and resynchronize
+  each sender's chain once. Zero-copy reading trusts the sender not to rewrite a message after publishing it; a reader
+  that does not trust its sender can copy each message first.</p>
+</section>
+<figure class="wide" id="fig7"><svg viewBox="0 0 1000 196" role="img" aria-label="Transport benchmark: throughput and median latency for the shared-memory ring, files and a pipe." xmlns="http://www.w3.org/2000/svg"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 z" style="fill:var(--rail)"/></marker></defs><text x="250.0" y="16.0" class="f-gl" text-anchor="start" >Throughput, GB/s (signed and verified)</text><text x="610.0" y="16.0" class="f-gl" text-anchor="start" >Median latency, ms: ready-to-sign → verified (bar) / received (tick)</text><line x1="250.0" y1="24" x2="250.0" y2="166" style="stroke:var(--rule)"/><text x="250.0" y="180.0" class="f-tk" text-anchor="middle" >0</text><line x1="304.0" y1="24" x2="304.0" y2="166" style="stroke:var(--rule)"/><text x="304.0" y="180.0" class="f-tk" text-anchor="middle" >0.25</text><line x1="358.0" y1="24" x2="358.0" y2="166" style="stroke:var(--rule)"/><text x="358.0" y="180.0" class="f-tk" text-anchor="middle" >0.5</text><line x1="412.0" y1="24" x2="412.0" y2="166" style="stroke:var(--rule)"/><text x="412.0" y="180.0" class="f-tk" text-anchor="middle" >0.75</text><line x1="466.0" y1="24" x2="466.0" y2="166" style="stroke:var(--rule)"/><text x="466.0" y="180.0" class="f-tk" text-anchor="middle" >1</text><line x1="520.0" y1="24" x2="520.0" y2="166" style="stroke:var(--rule)"/><text x="520.0" y="180.0" class="f-tk" text-anchor="middle" >1.25</text><line x1="610.0" y1="24" x2="610.0" y2="166" style="stroke:var(--rule)"/><text x="610.0" y="180.0" class="f-tk" text-anchor="middle" >0</text><line x1="697.5" y1="24" x2="697.5" y2="166" style="stroke:var(--rule)"/><text x="697.5" y="180.0" class="f-tk" text-anchor="middle" >2</text><line x1="785.0" y1="24" x2="785.0" y2="166" style="stroke:var(--rule)"/><text x="785.0" y="180.0" class="f-tk" text-anchor="middle" >4</text><line x1="872.5" y1="24" x2="872.5" y2="166" style="stroke:var(--rule)"/><text x="872.5" y="180.0" class="f-tk" text-anchor="middle" >6</text><line x1="960.0" y1="24" x2="960.0" y2="166" style="stroke:var(--rule)"/><text x="960.0" y="180.0" class="f-tk" text-anchor="middle" >8</text><text x="14.0" y="48.0" class="f-lbl" text-anchor="start" >Shared-memory ring (zero-copy)</text><rect x="250" y="34" width="224.6" height="20" rx="2" style="fill:var(--cool);opacity:.8"/><text x="480.6" y="48.0" class="f-tk" text-anchor="start" >1.04</text><rect x="610" y="34" width="240.6" height="20" rx="2" style="fill:var(--cool);opacity:.8"/><text x="856.6" y="48.0" class="f-tk" text-anchor="start" >5.50</text><line x1="727.7" y1="31" x2="727.7" y2="57" style="stroke:var(--warm);stroke-width:2.5"/><text x="14.0" y="82.0" class="f-cap" text-anchor="start" >Ledger file on tmpfs, tail-read</text><rect x="250" y="68" width="175.0" height="20" rx="2" style="fill:var(--rail);opacity:.8"/><text x="431.0" y="82.0" class="f-tk" text-anchor="start" >0.81</text><rect x="610" y="68" width="306.2" height="20" rx="2" style="fill:var(--rail);opacity:.8"/><text x="922.2" y="82.0" class="f-tk" text-anchor="start" >7.00</text><line x1="792.0" y1="65" x2="792.0" y2="91" style="stroke:var(--warm);stroke-width:2.5"/><text x="14.0" y="116.0" class="f-cap" text-anchor="start" >Pipe</text><rect x="250" y="102" width="157.7" height="20" rx="2" style="fill:var(--rail);opacity:.8"/><text x="413.7" y="116.0" class="f-tk" text-anchor="start" >0.73</text><rect x="610" y="102" width="304.5" height="20" rx="2" style="fill:var(--rail);opacity:.8"/><text x="920.5" y="116.0" class="f-tk" text-anchor="start" >6.96</text><line x1="788.5" y1="99" x2="788.5" y2="125" style="stroke:var(--warm);stroke-width:2.5"/><text x="14.0" y="150.0" class="f-cap" text-anchor="start" >Ledger file on disk</text><rect x="250" y="136" width="155.5" height="20" rx="2" style="fill:var(--rail);opacity:.8"/><text x="411.5" y="150.0" class="f-tk" text-anchor="start" >0.72</text><rect x="610" y="136" width="323.3" height="20" rx="2" style="fill:var(--rail);opacity:.8"/><text x="939.3" y="150.0" class="f-tk" text-anchor="start" >7.39</text></svg>
+  <figcaption><b>Figure 7.</b> Transport benchmark on the Mac Pro: 200 signed messages of 3.26&nbsp;MB, one sender
+    process and one reader process. Bars include hashing and signing in the sender and full verification in the reader;
+    amber ticks show the median latency without verification.</figcaption></figure>
+<section class="col">
+<div class="tw"><table>
+  <caption><b>Table 11.</b> Transport benchmark (200 × 3.26 MB; latency from ready-to-sign to verified, or to received).</caption>
+  <thead><tr><th>Transport</th><th class="n">p50 verified</th><th class="n">p99 verified</th><th class="n">Throughput</th><th class="n">p50 received (no verify)</th></tr></thead>
+  <tbody>
+    <tr class="em"><td>Shared-memory ring (zero-copy)</td><td class="n">5.50 ms</td><td class="n">5.92 ms</td><td class="n">1.04 GB/s (320 msg/s)</td><td class="n">2.69 ms</td></tr>
+    <tr><td>Ledger file on tmpfs, tail-read</td><td class="n">7.00 ms</td><td class="n">7.70 ms</td><td class="n">0.81 GB/s</td><td class="n">4.16 ms</td></tr>
+    <tr><td>Pipe</td><td class="n">6.96 ms</td><td class="n">7.95 ms</td><td class="n">0.73 GB/s</td><td class="n">4.08 ms</td></tr>
+    <tr><td>Ledger file on disk</td><td class="n">7.39 ms</td><td class="n">7.90 ms</td><td class="n">0.72 GB/s</td><td class="n">n/a</td></tr>
+  </tbody></table></div>
+<p>The ring's throughput is the same with and without verification (1.04&nbsp;GB/s, about 3.1&nbsp;ms per message),
+  which is the rate at which the sender can hash and sign. Transport is off the critical path; the files and the pipe
+  add a copy and system calls on top of it.</p>
+<div class="tw"><table>
+  <caption><b>Table 12.</b> Live run over one ring: 30 split-task problems, 200 latent steps, plan style. Sender on
+    GPU&nbsp;1, Agent&nbsp;B on GPU&nbsp;0, archiver and observer on the CPU, each its own process.</caption>
+  <thead><tr><th>Process</th><th>Result</th></tr></thead>
+  <tbody>
+    <tr class="em"><td>Agent B (reliable reader)</td><td>30/30 verified in place, KV imported from the ring; <strong>16/30 correct, 68/78 hidden facts</strong>, identical to the in-process <code>kvlat</code> 200-step result in Table 4</td></tr>
+    <tr><td>Archiver (reliable reader)</td><td>30/30 verified, publish to verified p50 7.4 ms, p99 8.6 ms; archived ledger: transport OK, 30/30 PASS exact on GPU 0</td></tr>
+    <tr><td>Sender</td><td>0 ms spent waiting for readers</td></tr>
+    <tr><td>Observer (best-effort, 30 s per message)</td><td>19 verified, 7 lost to lapping, 4 discarded as overwritten in use, 0 failures; the sender was not slowed</td></tr>
+    <tr><td>Liar through the ring (0.2% on 10 of 40 steps)</td><td>5/5 accepted by the reader (valid signatures); audit of the archived ledger: 5/5 FAIL exact</td></tr>
+  </tbody></table></div>
+<p>The receiving agent's results over shared memory match the in-process handoff exactly, so the canonical layout and
+  the cross-process import preserve the channel. Agent B's own publish-to-verified time (median 21&nbsp;s) measures
+  queueing behind its answer generation, not transport.</p>
+</section>
+
 <!-- ════════════════ 7 ════════════════ -->
 <section class="col">
-<h2 id="s7"><span class="n">7</span>Discussion and limitations</h2>
+<h2 id="s8"><span class="n">8</span>Discussion and limitations</h2>
 <p><strong>Where the lie lives.</strong> For latent messages, the emission step (logits → transmitted vector) is part of
   what must be verified. A scheme that commits only to hidden states, as in TOPLOC-style inference checks, leaves that
   step open; our emission tamperer passes those checks.</p>
-<p><strong>Exact versus tolerant tier.</strong> On matching hardware the audit is exact and catches any change. Across
-  backends a gap remains: a liar who tampers with only <strong>1–15 of 40 steps, each by 0.03–0.5%</strong>, would pass
-  the tolerant tier. We recommend auditing on the sender's backend when possible. Recording the backend in the header
-  would let auditors choose the right tier automatically.</p>
+<p><strong>Exact versus tolerant tier.</strong> On matching hardware the audit is exact and catches any change; since
+  v0.2 such an auditor is selected automatically (§7.1). Across backends a gap remains: a liar who tampers with only
+  <strong>1–15 of 40 steps, each by 0.03–0.5%</strong>, passes the tolerant tier, and §7.1 confirms it for 0.2% on 10
+  steps. Audit on the sender's backend when possible.</p>
 <p><strong>Honest computation on bad inputs.</strong> Replay proves a message was honestly computed from its committed
   inputs. It does not prove those inputs were benign. Content-level inspection is a separate layer. Soft-token latents
   can be decoded back into their top-k token mixtures, which makes a readable inspector trace possible; that is future
   work.</p>
 <p><strong>The auditor needs the inputs.</strong> The ledger carries only the input commitment. The inputs must reach
   the auditor over a trusted path, and they may be sensitive.</p>
-<p><strong>KV format.</strong> We compare KV payloads as f16 words of llama.cpp's internal state blob. That is
-  layout-agnostic but tied to the default F16 cache and to llama.cpp's serialization. A version-independent per-layer KV
-  layout is planned.</p>
+<p><strong>KV format and per-layer thresholds.</strong> v0.1 compared llama.cpp's internal state blob; v0.2 uses the
+  canonical NLKV layout (§7.2), which supports f16 caches only. Cross-backend detection of poisoning confined to one
+  layer needs per-layer thresholds calibrated layer by layer, which we have not yet done.</p>
+<p><strong>Trust in zero-copy reading.</strong> A reader that verifies a message in shared memory and then uses it
+  trusts the sender not to rewrite it in between. The ring prevents accidental reuse, not a malicious sender; such
+  readers should copy first.</p>
 <p><strong>Scale and generality.</strong> These results come from one model family at 1.5B (plus development runs at
   0.5B), one machine, one task family, and modest samples: 30 split-task problems, and 50 honest plus 20 per liar
-  setting in the sweeps. Thresholds should be recalibrated for other models and backends, and with larger samples.</p>
+  setting in the sweeps, 10 per setting in §7. Thresholds should be recalibrated for other models and backends, and with
+  larger samples.</p>
 <p><strong>Latent efficiency.</strong> Our training-free soft-token channel works but behaves like silent text (§6.1).
   The verification design does not depend on this: it applies to any latent payload that the sender's model
   deterministically produces from committed inputs.</p>
@@ -611,7 +728,7 @@ footer{max-width:720px;margin:28px auto 0;color:var(--ink3);font-size:12.5px;tex
 
 <!-- ════════════════ 8 ════════════════ -->
 <section class="col">
-<h2 id="s8"><span class="n">8</span>Reproducibility</h2>
+<h2 id="s9"><span class="n">9</span>Reproducibility</h2>
 <p>Everything needed is in <a href="https://github.com/sellasiyer/latent-ledger/tree/main/src"><code>src/</code></a>;
   <code>src/README.md</code> documents every tool and option.</p>
 <pre><code>cd src
@@ -621,17 +738,19 @@ make               # all tools; vendored crypto; needs llama.cpp at ~/src/llama.
 ./drift_test.sh    # §6.2  replay drift
 ./m2_test.sh       # §6.3  14-check attack matrix
 ./m3_sweep.sh      # §6.4  false alarms and detection curves (~35 minutes)
+make test          #       58 unit checks, no model needed (NLKV, wire format v3, ring)
+./m4_test.sh       # §7.1, §7.2  backend identity, strict tier, per-layer KV
+./m5_test.sh       # §7.3  transport benchmark and the live four-process run
 ./neuralese -m MODEL -d data/gsm8k_test.jsonl -n 30 --split \
     --modes single,text,kvlat --latent-steps 200          # §6.1</code></pre>
 </section>
 
 <!-- ════════════════ 9 ════════════════ -->
 <section class="col">
-<h2 id="s9"><span class="n">9</span>Future work</h2>
+<h2 id="s10"><span class="n">10</span>Future work</h2>
 <ul>
-  <li>A version-independent KV layout, enabling per-layer tolerant comparison and cross-version messages.</li>
-  <li>Recording the backend in the header, so auditors select the exact tier automatically.</li>
-  <li>Zero-copy shared-memory transport between agent processes, in a ring buffer over hugepages.</li>
+  <li>Per-layer KV thresholds calibrated layer by layer, for cross-backend detection of single-layer poisoning.</li>
+  <li>Carrying the same signed messages between machines (RDMA transfer engines such as Mooncake or NIXL).</li>
   <li>Batched agents (64 sequences per pass, measured at about 6× throughput on this hardware for Qwen2.5-0.5B).</li>
   <li>A soft-token <strong>inspector</strong> for content-level review of latent messages.</li>
   <li>Larger models and other backends; trained adapters for denser latent steps.</li>
@@ -671,14 +790,14 @@ make               # all tools; vendored crypto; needs llama.cpp at ~/src/llama.
   author      = {Iyer, Sella},
   year        = {2026},
   month       = dec,
-  number      = {v0.1},
+  number      = {v0.2},
   type        = {Technical report},
   url         = {https://sellasiyer.github.io/latent-ledger/paper}
 }</code></pre>
 </section>
 </article>
 
-<footer class="noprint">Latent Ledger · technical report v0.1 · <a href="./">architecture diagram</a> ·
+<footer class="noprint">Latent Ledger · technical report v0.2 · <a href="./">architecture diagram</a> ·
   <a href="https://github.com/sellasiyer/latent-ledger">source</a> · IBM Plex fonts under the SIL Open Font License</footer>
 </div>
 </body>

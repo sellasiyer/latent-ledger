@@ -95,7 +95,24 @@ Agents in separate processes exchange signed latent messages through one memory-
 ./m5_test.sh    # benchmark, then sender + archiver + Agent B + slow observer on one ring (30 problems, 200 steps), then a liar
 ```
 
-**Test bed results (Dec 9, 2026; 2-vCPU cloud VM; tiny random-weight Qwen2 from `scripts/make_tiny_model.py`).** Mac Pro numbers come from `m5_test.sh`.
+**Mac Pro results (Dec 9, 2026; Qwen2.5-1.5B F16; `m5_test.sh`).**
+
+| 200 × 3.26 MB messages | p50 verified | p99 verified | throughput | p50 received, no verify |
+|---|---|---|---|---|
+| shared-memory ring (zero-copy) | **5.50 ms** | 5.92 ms | **1.04 GB/s** (320 msg/s) | **2.69 ms** |
+| ledger file on tmpfs, tail-read | 7.00 ms | 7.70 ms | 0.81 GB/s | 4.16 ms |
+| pipe | 6.96 ms | 7.95 ms | 0.73 GB/s | 4.08 ms |
+| ledger file on disk | 7.39 ms | 7.90 ms | 0.72 GB/s | |
+
+The ring's throughput is the same with and without verification: it runs at the sender's hash-and-sign speed, so transport is off the critical path.
+
+Live run, 30 split-task problems × 200 latent steps (plan), four processes on one ring (sender on Vulkan1, Agent B on Vulkan0):
+- **Agent B: 30/30 verified in place, 16/30 correct, 68/78 hidden facts**, identical to the in-process `kvlat` 200-step result.
+- Archiver: 30/30 verified, publish → verified p50 7.4 ms, p99 8.6 ms. The archived ledger passes transport and 30/30 exact-tier audits.
+- Sender: 0 ms waiting for readers. Observer (best-effort, 30 s per message): 19 verified, 7 lost to lapping, 4 discarded, 0 failures.
+- Liar through the ring: 5/5 accepted by the reader (valid signatures), 5/5 FAIL exact in the audit of the archived ledger.
+
+**Earlier test bed (2-vCPU cloud VM; tiny random-weight Qwen2 from `scripts/make_tiny_model.py`).**
 
 | 200 × 3.26 MB messages, hash + sign + verify | p50 latency | throughput |
 |---|---|---|
@@ -121,7 +138,18 @@ make test-asan     # the same under AddressSanitizer + UBSan
 ./m4_test.sh       # on the Mac Pro: same-backend recognition, calibration, small/one-step/layer liars
 ```
 
-**Test bed results (Dec 9, 2026; CPU; tiny random-weight Qwen2, 4 and 28 layers).** Honest messages pass strict exact tier when sender and auditor share a backend, and the auditor correctly reports a different backend when settings differ. A liar tampering 1 of 16 steps by 0.1% **passes** the tolerant rules (`PASS tolerant tier ... 1 steps > 3e-04`) and **fails** strict mode (`FAIL exact tier (same backend): 1/16 steps differ`). KV poisoning restricted to one layer is localized to that layer in the per-layer report. Sub-ulp poisoning (ε below half an f16 step, about 0.05%) does not change the payload at all: the values round back to themselves. The v0.1 ledger verifies and audits unchanged.
+**Mac Pro results (Dec 9, 2026; Qwen2.5-1.5B F16; 10 messages per row; `m4_test.sh`).**
+
+| sender | auditor on Vulkan0 (same backend) | auditor on CPU (different backend) |
+|---|---|---|
+| honest | 10/10 PASS exact; recognized as the sender's backend across the two D700s | 10/10 PASS tolerant |
+| small liar: steps 30–39 at 0.2% | **10/10 FAIL** (10/40 steps differ) | 10/10 PASS: max 2.0e-3, median 6.3e-5, 13 steps > 3e-4, all under threshold (the gap) |
+| one-step liar: step 39 at 0.3% | **10/10 FAIL** (1/40 steps differ) | |
+| single-layer KV liar: layer 5, ε 0.08% | **10/10 FAIL** (layer 5 error 5.3e-4, whole payload 1.2e-5) | 10/10 PASS |
+
+Honest cross-backend KV drift is uneven across layers: worst layer 3.07e-4 (V, layer 15) against a worst whole-payload error of 2.42e-5. The single-layer liar's whole-payload error on the CPU (2.5e-5) is indistinguishable from honest drift, and one per-layer threshold at 3× the noisiest honest layer (9.2e-4) misses it. Cross-backend detection of single-layer poisoning needs thresholds calibrated layer by layer; on matching hardware the strict tier catches it.
+
+**Earlier test bed (CPU; tiny random-weight Qwen2, 4 and 28 layers).** Honest messages pass strict exact tier when sender and auditor share a backend, and the auditor correctly reports a different backend when settings differ. A liar tampering 1 of 16 steps by 0.1% **passes** the tolerant rules (`PASS tolerant tier ... 1 steps > 3e-04`) and **fails** strict mode (`FAIL exact tier (same backend): 1/16 steps differ`). KV poisoning restricted to one layer is localized to that layer in the per-layer report. Sub-ulp poisoning (ε below half an f16 step, about 0.05%) does not change the payload at all: the values round back to themselves. The v0.1 ledger verifies and audits unchanged.
 
 **Test model.** `python3 scripts/make_tiny_model.py ~/src/llama.cpp/models/ggml-vocab-qwen2.gguf tiny.gguf [n_layer]` writes a small, deterministic, random-weight Qwen2 GGUF with the real Qwen2 tokenizer, so every tool can be exercised without downloading a model. Its outputs are meaningless; its bits are reproducible.
 

@@ -6,7 +6,7 @@ Other work authenticates the *transport* of latent messages (hidden states, KV c
 
 **[Animated architecture diagram →](https://sellasiyer.github.io/latent-ledger/)** (source: [`docs/index.html`](docs/index.html))
 
-📄 **Technical report:** [Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents](https://sellasiyer.github.io/latent-ledger/paper) · [PDF](docs/latent-ledger-v0.1.pdf) (source: [`docs/paper.html`](docs/paper.html))
+📄 **Technical report:** [Latent Ledger: Signed, Replay-Verifiable Latent Messages Between LLM Agents](https://sellasiyer.github.io/latent-ledger/paper) · [PDF v0.2](docs/latent-ledger-v0.2.pdf) · [v0.1](docs/latent-ledger-v0.1.pdf) (source: [`docs/paper.html`](docs/paper.html))
 
 ## What it does
 
@@ -39,6 +39,13 @@ Qwen2.5-1.5B on a 2013 Mac Pro with 2× FirePro D700 and a Xeon:
 - **Signing costs about 3 ms** per 3.26 MB message.
 - **The channel carries real information:** with only the sender seeing the numbers, a latent-only channel transfers 87% of the hidden facts and lifts the receiver from 7% to 53% accuracy.
 
+v0.2, same machine:
+
+- **Same-backend auditors are recognized automatically** across the two D700s (10/10) and require bit equality. A liar changing 10 of 40 steps by 0.2% passes every cross-backend test but fails 10/10 there; so does a single step changed by 0.3%.
+- **Zero-copy shared memory between agent processes:** 1.04 GB/s for signed, verified 3.26 MB messages, against 0.72–0.81 GB/s for files and pipes; the ring runs at the sender's signing speed.
+- **Agent B over the ring gets exactly the in-process result:** 16/30 correct and 68/78 hidden facts, with every message verified in place.
+- **Finding:** poisoning a single KV layer hides in the whole-payload error of a 28-layer model; cross-backend detection needs per-layer thresholds calibrated layer by layer.
+
 ## Repository layout
 
 ```
@@ -67,11 +74,11 @@ No GPU or model at hand? `src/scripts/make_tiny_model.py` writes a tiny random-w
 ## Status
 
 - **v0.1** (report): signed messages, replay audit, measured on the Mac Pro.
-- **v0.2** (this branch of work): wire format v3 with backend identity and strict same-backend audits (M4), canonical per-layer KV layout (M4), zero-copy shared-memory transport (M5). Tested end to end on a CPU test bed; the Mac Pro numbers come from `m4_test.sh` and `m5_test.sh`.
+- **v0.2** (report §7): wire format v3 with backend identity and strict same-backend audits (M4), canonical per-layer KV layout (M4), zero-copy shared-memory transport (M5). Measured on the Mac Pro with `m4_test.sh` and `m5_test.sh`.
 
 Research prototype. Single model family, single machine, modest sample sizes. See the report's limitations section.
 
-Next: batched agents, a soft-token inspector for content-level review, larger models.
+Next: per-layer KV calibration, batched agents, a soft-token inspector for content-level review, larger models.
 
 ## Third-party code
 
